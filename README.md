@@ -1,0 +1,60 @@
+# Insulink
+
+Cross-platform Type 1 diabetes monitoring and clinical decision-support system for Palestine.
+Bethlehem University – Software Engineering capstone · Muhammad Ayyad (202303680) · Baha Aldeen Abu Eida (202303862) · Supervisor: Anas Samara
+
+The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requirement IDs (FR-xx, NFR-xx) in the code refer to it.
+
+## What is built so far (weeks 1–2 of the SRS plan)
+
+| Part | Requirements | Where |
+|---|---|---|
+| Database: 20 tables, row-level security on every table | FR-04, FR-23, NFR-06, NFR-08 | `supabase/migrations/0001_init.sql` |
+| Sign-up profile and consent | FR-01, FR-24 | `POST /api/v1/me/profile` |
+| Care plan: period, delivery schedule, price, one-time code | FR-02 – FR-04 | `POST /api/v1/physician/patients`, `POST /api/v1/links/join`, `PATCH /api/v1/links/{id}` |
+| Reading with meals, exercise, insulin and notes | FR-05, FR-07, FR-08 | `POST /api/v1/entries/readings` |
+| Checks: 1–1500 mg/dL, confirm > 600 / < 40, HI/LO, mmol/L | FR-10 | `app/services/validation.py` |
+| Timeline by day and hour | FR-11 | `GET /api/v1/entries/timeline` |
+| Limits and alerts set by the physician | FR-12 | `PUT /api/v1/patients/{id}/thresholds` |
+| Physician instruction rules → pop-up for the patient | FR-13 | `/api/v1/patients/{id}/instruction-rules` |
+| Data delivered on the physician's schedule; critical alerts at once | FR-03, BR-09 | `GET /api/v1/patients/{id}/readings` |
+| Audit log | FR-23 | every change |
+
+Not built yet: voice and meter photo (FR-06, FR-09), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion, the Flutter app and the doctor dashboard.
+
+## Run the backend on your computer
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Open http://127.0.0.1:8000/docs to try every endpoint. Without `DATABASE_URL` the API uses an in-memory store (data is lost on restart).
+
+## Tests
+
+```bash
+cd backend
+pytest -q                                  # in-memory store
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/insulink_test pytest -q   # also on PostgreSQL (empty test database!)
+```
+
+Row-level security tests (plain PostgreSQL):
+
+```bash
+psql -d rls_test -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql -f supabase/tests/rls_test.sql
+```
+
+GitHub Actions runs all of these on every push (`.github/workflows/ci.yml`).
+
+## Set up Supabase and Render
+
+1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`.
+   Do **not** run `supabase/tests/auth_stub.sql` on Supabase.
+2. **Render:** New → Blueprint → choose this repository (`render.yaml`). Fill in the environment variables from `backend/.env.example`
+   (`DATABASE_URL` = Supabase "Session pooler" connection string, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`).
+3. **Keep-alive:** in GitHub → Settings → Secrets → Actions, add `API_URL` (your Render address). The daily workflow pings `/health` (NFR-04).
+
+Never put keys or passwords in the code; use environment variables.

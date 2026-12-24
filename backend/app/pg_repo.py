@@ -1,0 +1,237 @@
+"""PostgreSQL implementation of `Repo` for Supabase (or any PostgreSQL with the migration applied).
+
+Use the Supabase connection string (Project settings → Database → Connection string, "Session pooler")
+as DATABASE_URL. The backend connects as the database owner and checks permissions in code (FR-04);
+row-level security protects any direct access with a user's token (NFR-06).
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+from uuid import UUID
+
+import psycopg
+from psycopg.rows import dict_row
+
+from .models import (AlertOut, CarePlanIn, DeliveryIn, PriceIn, ReadingIn, ReadingOut, Role, Rule, RuleIn,
+                     Thresholds, ThresholdsIn)
+from .repo import Code, Link, StoredReading, User, new_code, utcnow
+from .services.validation import CheckedReading
+
+
+class PostgresRepo:
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+
+    def _conn(self) -> psycopg.Connection:
+        return psycopg.connect(self.dsn, row_factory=dict_row, autocommit=True, prepare_threshold=None)
+
+    def _one(self, sql: str, args: tuple = ()) -> Optional[dict]:
+        with self._conn() as c:
+            return c.execute(sql, args).fetchone()
+
+    def _all(self, sql: str, args: tuple = ()) -> list[dict]:
+        with self._conn() as c:
+            return c.execute(sql, args).fetchall()
+
+    def _exec(self, sql: str, args: tuple = ()) -> None:
+        with self._conn() as c:
+            c.execute(sql, args)
+
+    # ---------------- users
+    def get_user(self, user_id: UUID) -> Optional[User]:
+        row = self._one("""select u.id, u.role, coalesce(p.full_name, d.full_name, u.email) as name
+                           from users u left join patients p on p.user_id = u.id left join physicians d on d.user_id = u.id
+                           where u.id = %s""", (user_id,))
+        return User(row["id"], Role(row["role"]), row["name"]) if row else None
+
+    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str) -> User:
+        with self._conn() as c, c.transaction():
+            c.execute("insert into users (id, email, role, language) values (%s,%s,%s,%s)", (user_id, email, role.value, language))
+            table = "patients" if role == Role.patient else "physicians"
+            c.execute(f"insert into {table} (user_id, full_name) values (%s,%s)", (user_id, name))
+        return User(user_id, role, name)
+
+    def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
+        """Used by tests and seed scripts. In production, profiles are created at sign-up."""
+        from uuid import uuid4
+        uid = user_id or uuid4()
+        email = f"{uid}@example.test"
+        with self._conn() as c, c.transaction():
+            c.execute("insert into auth.users (id, email) values (%s, %s) on conflict do nothing", (uid, email))
+            c.execute("insert into users (id, email, role) values (%s, %s, %s)", (uid, email, role.value))
+            table = "patients" if role == Role.patient else "physicians"
+            c.execute(f"insert into {table} (user_id, full_name) values (%s, %s)", (uid, name))
+        return User(uid, role, name)
+
+    # ---------------- care plans
+    @staticmethod
+    def _link(r: dict) -> Link:
+        delivery = DeliveryIn(mode=r["delivery_mode"], time=r["delivery_time"], weekdays=r["delivery_weekdays"])
+        price = (PriceIn(amount=float(r["price_amount"]), currency=r["price_currency"], period=r["price_period"])
+                 if r["price_amount"] is not None else None)
+        return Link(id=r["id"], physician_id=r["physician_id"], patient_name=r["patient_name"], status=r["status"],
+                    patient_id=r["patient_id"], care_start=r["care_start"], care_end=r["care_end"], delivery=delivery,
+                    critical_bypass=r["critical_bypass"], price=price, price_accepted_at=r["price_accepted_at"],
+                    linked_at=r["linked_at"], ended_at=r["ended_at"], ended_by=r["ended_by"])
+
+    def create_care_plan(self, physician_id: UUID, plan: CarePlanIn) -> tuple[Link, Code]:
+        p = plan.price
+        with self._conn() as c, c.transaction():
+            row = c.execute("""insert into care_links (physician_id, patient_name, care_end, delivery_mode, delivery_time,
+                                 delivery_weekdays, critical_bypass, price_amount, price_currency, price_period)
+                               values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning *""",
+                            (physician_id, plan.patient_name, plan.care_end, plan.delivery.mode.value, plan.delivery.time,
+                             plan.delivery.weekdays, plan.critical_bypass, p.amount if p else None,
+                             p.currency if p else None, p.period.value if p else None)).fetchone()
+            for _ in range(5):
+                code = new_code()
+                if not c.execute("select 1 from invite_codes where code = %s", (code,)).fetchone():
+                    break
+            crow = c.execute("insert into invite_codes (code, physician_id, link_id) values (%s,%s,%s) returning *",
+                             (code, physician_id, row["id"])).fetchone()
+        return self._link(row), Code(crow["code"], physician_id, row["id"], crow["expires_at"])
+
+    def get_link(self, link_id: UUID) -> Optional[Link]:
+        r = self._one("select * from care_links where id = %s", (link_id,))
+        return self._link(r) if r else None
+
+    def links_of_physician(self, physician_id: UUID) -> list[Link]:
+        return [self._link(r) for r in self._all("select * from care_links where physician_id = %s order by created_at desc", (physician_id,))]
+
+    def active_link_of_patient(self, patient_id: UUID, today: date) -> Optional[Link]:
+        r = self._one("""select * from care_links where patient_id = %s and status = 'active'
+                         and (care_end is null or care_end >= %s)""", (patient_id, today))
+        return self._link(r) if r else None
+
+    def update_link(self, link: Link) -> Link:
+        p, d = link.price, link.delivery
+        self._exec("""update care_links set patient_id=%s, status=%s, care_end=%s, delivery_mode=%s, delivery_time=%s,
+                        delivery_weekdays=%s, critical_bypass=%s, price_amount=%s, price_currency=%s, price_period=%s,
+                        price_accepted_at=%s, linked_at=%s, ended_at=%s, ended_by=%s, updated_at=now() where id=%s""",
+                   (link.patient_id, link.status, link.care_end, d.mode.value, d.time, d.weekdays, link.critical_bypass,
+                    p.amount if p else None, p.currency if p else None, p.period.value if p else None,
+                    link.price_accepted_at, link.linked_at, link.ended_at, link.ended_by, link.id))
+        return link
+
+    def get_code(self, code: str) -> Optional[Code]:
+        r = self._one("select * from invite_codes where code = %s", (code,))
+        return Code(r["code"], r["physician_id"], r["link_id"], r["expires_at"], r["used_by"], r["used_at"]) if r else None
+
+    def use_code(self, code: Code, patient_id: UUID) -> None:
+        self._exec("update invite_codes set used_by=%s, used_at=now() where code=%s", (patient_id, code.code))
+
+    def add_consent(self, user_id: UUID, type_: str, text_version: str) -> UUID:
+        return self._one("insert into consents (user_id, type, text_version) values (%s,%s,%s) returning id",
+                         (user_id, type_, text_version))["id"]
+
+    # ---------------- limits
+    def get_thresholds(self, patient_id: UUID) -> Optional[Thresholds]:
+        r = self._one("select * from alert_thresholds where patient_id=%s order by version desc limit 1", (patient_id,))
+        if not r:
+            return None
+        return Thresholds(critical_low=float(r["critical_low"]), low=float(r["low"]), high=float(r["high"]),
+                          critical_high=float(r["critical_high"]),
+                          post_meal_high=float(r["post_meal_high"]) if r["post_meal_high"] is not None else None,
+                          cv_limit=float(r["cv_limit"]) if r["cv_limit"] is not None else None, version=r["version"])
+
+    def save_thresholds(self, patient_id: UUID, physician_id: UUID, t: ThresholdsIn) -> Thresholds:
+        r = self._one("""insert into alert_thresholds (patient_id, critical_low, low, high, critical_high, post_meal_high, cv_limit, version, set_by)
+                         values (%s,%s,%s,%s,%s,%s,%s,
+                                 coalesce((select max(version) from alert_thresholds where patient_id=%s),0)+1, %s)
+                         returning version""",
+                      (patient_id, t.critical_low, t.low, t.high, t.critical_high, t.post_meal_high, t.cv_limit, patient_id, physician_id))
+        return Thresholds(**t.model_dump(), version=r["version"])
+
+    # ---------------- instruction rules (latest version of each rule group)
+    @staticmethod
+    def _rule(r: dict) -> Rule:
+        return Rule(id=r["id"], patient_id=r["patient_id"], physician_id=r["physician_id"], condition=r["condition"],
+                    value_mgdl=float(r["value_mgdl"]), context=r["context"], message=r["message"], active=r["active"],
+                    version=r["version"], set_at=r["set_at"])
+
+    def list_rules(self, patient_id: UUID, active_only: bool = True) -> list[Rule]:
+        rows = self._all("""select distinct on (rule_group) * from instruction_rules where patient_id=%s
+                            order by rule_group, version desc""", (patient_id,))
+        return [self._rule(r) for r in rows if not r["deleted"] and (r["active"] or not active_only)]
+
+    def get_rule(self, rule_id: UUID) -> Optional[Rule]:
+        r = self._one("select * from instruction_rules where id=%s", (rule_id,))
+        return self._rule(r) if r else None
+
+    def save_rule(self, patient_id: UUID, physician_id: UUID, data: RuleIn, replaces: Optional[Rule] = None) -> Rule:
+        if replaces:
+            group = self._one("select rule_group from instruction_rules where id=%s", (replaces.id,))["rule_group"]
+            version = replaces.version + 1
+        else:
+            group, version = None, 1
+        r = self._one("""insert into instruction_rules (rule_group, patient_id, physician_id, condition, value_mgdl, context, message, active, version)
+                         values (coalesce(%s, gen_random_uuid()),%s,%s,%s,%s,%s,%s,%s,%s) returning *""",
+                      (group, patient_id, physician_id, data.condition.value, data.value_mgdl,
+                       data.context.value if data.context else None, data.message, data.active, version))
+        return self._rule(r)
+
+    def delete_rule(self, rule: Rule) -> None:
+        self._exec("update instruction_rules set deleted = true, active = false where rule_group = (select rule_group from instruction_rules where id=%s)", (rule.id,))
+
+    # ---------------- readings
+    def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading:
+        src = entry.source.value
+        with self._conn() as c, c.transaction():
+            r = c.execute("""insert into glucose_readings (patient_id, value_mgdl, range_flag, original_unit, context, source,
+                               confirmed, extreme_confirmed, measured_at)
+                             values (%s,%s,%s,%s,%s,%s,true,%s,%s) returning id, created_at""",
+                          (patient_id, checked.value_mgdl, checked.range_flag.value, checked.original_unit.value,
+                           checked.context.value, src, entry.confirmed_extreme or checked.is_extreme, entry.measured_at)).fetchone()
+            rid = r["id"]
+            for m in entry.meals:
+                c.execute("""insert into meals (patient_id, reading_id, food_item_id, description, portion, carbs_g, carbs_basis, source, eaten_at)
+                             values (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                          (patient_id, rid, m.food_item_id, m.description, m.portion, m.carbs_g,
+                           "table" if m.food_item_id else "manual", src, m.eaten_at or entry.measured_at))
+            if entry.exercise:
+                x = entry.exercise
+                c.execute("""insert into activities (patient_id, reading_id, type, duration_min, intensity, source, started_at)
+                             values (%s,%s,%s,%s,%s,%s,%s)""",
+                          (patient_id, rid, x.type, x.duration_min, x.intensity, src, x.started_at or entry.measured_at))
+            for i in entry.insulin:
+                c.execute("""insert into insulin_doses (patient_id, reading_id, kind, units, source, taken_at)
+                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, i.kind, i.units, src, i.taken_at or entry.measured_at))
+            if entry.notes:
+                c.execute("""insert into notes (patient_id, reading_id, text, is_medical, source, noted_at)
+                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, entry.notes.text, entry.notes.is_medical, src, entry.measured_at))
+            for a in alerts:
+                c.execute("""insert into alerts (patient_id, reading_id, type, severity, evidence)
+                             values (%s,%s,%s,%s,%s)""", (patient_id, rid, a.type, a.severity.value, json.dumps({"message": a.message})))
+        out = ReadingOut(id=rid, value_mgdl=checked.value_mgdl, range_flag=checked.range_flag, original_unit=checked.original_unit,
+                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=r["created_at"], alerts=alerts)
+        return StoredReading(out, patient_id, any(a.severity.value == "critical" for a in alerts))
+
+    def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]:
+        rows = self._all("""select g.*, coalesce(json_agg(json_build_object('type', a.type, 'severity', a.severity,
+                                   'message', a.evidence->>'message')) filter (where a.id is not null), '[]') as alerts
+                            from glucose_readings g left join alerts a on a.reading_id = g.id
+                            where g.patient_id = %s and g.measured_at >= %s and g.measured_at < %s
+                            group by g.id order by g.measured_at""", (patient_id, start, end))
+        out = []
+        for r in rows:
+            alerts = [AlertOut(**a) for a in r["alerts"]]
+            ro = ReadingOut(id=r["id"], value_mgdl=float(r["value_mgdl"]) if r["value_mgdl"] is not None else None,
+                            range_flag=r["range_flag"], original_unit=r["original_unit"], context=r["context"], source=r["source"],
+                            measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts)
+            out.append(StoredReading(ro, patient_id, any(a.severity.value == "critical" for a in alerts)))
+        return out
+
+    # ---------------- audit and notifications
+    def audit(self, actor_id, action, entity, entity_id, details) -> None:
+        self._exec("insert into audit_log (actor_id, action, entity, entity_id, details) values (%s,%s,%s,%s,%s)",
+                   (actor_id, action, entity, entity_id, json.dumps(details, default=str)))
+
+    def notify(self, user_id: UUID, type_: str, payload: dict) -> None:
+        self._exec("insert into notifications (user_id, type, payload) values (%s,%s,%s)", (user_id, type_, json.dumps(payload, default=str)))
+
+    # helpers for tests
+    @property
+    def notifications(self) -> list[dict]:
+        return self._all("select user_id, type, payload from notifications order by created_at")

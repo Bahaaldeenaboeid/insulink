@@ -1,0 +1,93 @@
+"""Patient endpoints: record a reading (FR-05 – FR-10, FR-12, FR-13), timeline (FR-11), join a physician (FR-03)."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from ..config import Settings
+from ..deps import get_repo, get_settings, patient_user
+from ..models import CarePlanOut, InstructionOut, JoinIn, ReadingIn, ReadingOut
+from ..repo import Repo, User, utcnow
+from ..services import delivery, rules, timeline
+from ..services.validation import EntryError, check_reading
+from .common import plan_out
+
+router = APIRouter(prefix="/api/v1", tags=["patient"])
+
+
+@router.post("/entries/readings", response_model=ReadingOut, status_code=status.HTTP_201_CREATED)
+def create_reading(entry: ReadingIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+                   s: Settings = Depends(get_settings)) -> ReadingOut:
+    try:
+        checked = check_reading(entry, local_tz=s.timezone)
+    except EntryError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": e.code, "message": e.message})
+
+    today = datetime.now(s.timezone).date()
+    link = repo.active_link_of_patient(user.id, today)
+    thresholds = repo.get_thresholds(user.id) if link else None
+    alerts = rules.reading_alerts(checked, thresholds)
+
+    stored = repo.save_reading(user.id, entry, checked, alerts)
+
+    # FR-13: physician instruction rules → pop-up messages, word for word
+    instructions: list[InstructionOut] = []
+    if link:
+        physician = repo.get_user(link.physician_id)
+        for rule in rules.matching_rules(repo.list_rules(user.id), checked):
+            instructions.append(InstructionOut(rule_id=rule.id, message=rule.message,
+                                               physician_name=physician.name if physician else "", set_at=rule.set_at))
+        # FR-03 / FR-22: critical alerts reach the physician immediately (unless switched off)
+        if stored.is_critical and link.critical_bypass:
+            repo.notify(link.physician_id, "critical_alert", {"patient_id": str(user.id), "reading_id": str(stored.out.id),
+                                                             "alerts": [a.message for a in alerts]})
+    stored.out.instructions = instructions
+    repo.audit(user.id, "reading.create", "glucose_readings", str(stored.out.id),
+               {"source": entry.source.value, "instructions_shown": [str(i.rule_id) for i in instructions]})
+    return stored.out
+
+
+@router.get("/entries/timeline")
+def my_timeline(day: date = Query(..., description="YYYY-MM-DD"), user: User = Depends(patient_user),
+                repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> dict:
+    """FR-11: one day divided into 24 hours, every entry at its hour."""
+    start = datetime.combine(day, datetime.min.time(), tzinfo=s.timezone).astimezone(timezone.utc)
+    items = [r.out for r in repo.readings(user.id, start, start + timedelta(days=1))]
+    return {"day": day.isoformat(), "hours": timeline.day_by_hour(items, day, s.timezone)}
+
+
+@router.post("/links/join", response_model=CarePlanOut)
+def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+                   s: Settings = Depends(get_settings)) -> CarePlanOut:
+    """FR-03: the patient enters the physician's code and accepts the care plan and price."""
+    code = repo.get_code(body.code)
+    if code is None or code.used_at is not None or code.expires_at < utcnow():
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "code_invalid", "message": "This code is not valid, already used or expired."})
+    if not body.accept_plan_and_price:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "plan_not_accepted", "message": "You must accept the care plan to join."})
+    today = datetime.now(s.timezone).date()
+    if repo.active_link_of_patient(user.id, today):
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "already_linked", "message": "You already have an active care plan with a physician."})
+    link = repo.get_link(code.link_id)
+    consent_id = repo.add_consent(user.id, "sharing", body.consent_text_version)
+    now = utcnow()
+    link.patient_id, link.status, link.linked_at = user.id, "active", now
+    if link.price:
+        link.price_accepted_at = now
+    repo.update_link(link)
+    repo.use_code(code, user.id)
+    repo.audit(user.id, "care_link.join", "care_links", str(link.id), {"consent_id": str(consent_id)})
+    repo.notify(link.physician_id, "patient_joined", {"link_id": str(link.id), "patient_id": str(user.id)})
+    return plan_out(link)
+
+
+@router.get("/me/care-plan")
+def my_care_plan(user: User = Depends(patient_user), repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> dict:
+    link = repo.active_link_of_patient(user.id, datetime.now(s.timezone).date())
+    if link is None:
+        return {"care_plan": None}
+    physician = repo.get_user(link.physician_id)
+    nxt = delivery.next_delivery_time(link.delivery, utcnow(), s.timezone)
+    return {"care_plan": plan_out(link).model_dump(mode="json"), "physician_name": physician.name if physician else None,
+            "next_delivery": nxt.isoformat() if nxt else None}
