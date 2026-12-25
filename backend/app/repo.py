@@ -211,7 +211,8 @@ class MemoryRepo:
     def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading:
         now = utcnow()
         out = ReadingOut(id=uuid4(), value_mgdl=checked.value_mgdl, range_flag=checked.range_flag, original_unit=checked.original_unit,
-                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=now, alerts=alerts)
+                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=now, alerts=alerts,
+                         meals=entry.meals, exercise=entry.exercise, insulin=entry.insulin, notes=entry.notes)
         s = StoredReading(out, patient_id, any(a.severity.value == "critical" for a in alerts))
         self.stored.append(s)
         self.linked.append({"reading_id": out.id, "meals": [m.model_dump() for m in entry.meals],

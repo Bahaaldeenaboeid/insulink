@@ -225,6 +225,11 @@ class ReadingOut(BaseModel):
     created_at: datetime
     alerts: list[AlertOut] = Field(default_factory=list)
     instructions: list[InstructionOut] = Field(default_factory=list)
+    # what the patient recorded together with the reading (FR-07, FR-08)
+    meals: list[MealIn] = Field(default_factory=list)
+    exercise: Optional[ExerciseIn] = None
+    insulin: list[InsulinIn] = Field(default_factory=list)
+    notes: Optional[NoteIn] = None
 
 
 # ---------------------------------------------------------------------------
@@ -331,15 +336,27 @@ class CarePlanOut(BaseModel):
     code_expires_at: Optional[datetime] = None
 
 
-class JoinIn(BaseModel):
+class CodeIn(BaseModel):
     code: str = Field(min_length=8, max_length=8)
-    accept_plan_and_price: bool
-    consent_text_version: str = Field(min_length=1, max_length=20)
 
     @field_validator("code")
     @classmethod
     def upper(cls, v: str) -> str:
         return v.strip().upper()
+
+
+class JoinIn(CodeIn):
+    accept_plan_and_price: bool
+    consent_text_version: str = Field(min_length=1, max_length=20)
+
+
+class PlanPreviewOut(BaseModel):
+    """What the patient sees before accepting a care plan (FR-03)."""
+    physician_name: str
+    care_end: Optional[date]
+    delivery: DeliveryIn
+    critical_bypass: bool
+    price: Optional[PriceIn]
 
 
 class ProfileIn(BaseModel):

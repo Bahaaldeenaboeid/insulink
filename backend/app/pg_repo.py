@@ -14,8 +14,8 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
-from .models import (AlertOut, CarePlanIn, DeliveryIn, PriceIn, ReadingIn, ReadingOut, Role, Rule, RuleIn,
-                     Thresholds, ThresholdsIn)
+from .models import (AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
+                     Role, Rule, RuleIn, Thresholds, ThresholdsIn)
 from .repo import Code, Food, Link, StoredReading, User, new_code, utcnow
 from .services.validation import CheckedReading
 
@@ -206,7 +206,8 @@ class PostgresRepo:
                 c.execute("""insert into alerts (patient_id, reading_id, type, severity, evidence)
                              values (%s,%s,%s,%s,%s)""", (patient_id, rid, a.type, a.severity.value, json.dumps({"message": a.message})))
         out = ReadingOut(id=rid, value_mgdl=checked.value_mgdl, range_flag=checked.range_flag, original_unit=checked.original_unit,
-                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=r["created_at"], alerts=alerts)
+                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=r["created_at"], alerts=alerts,
+                         meals=entry.meals, exercise=entry.exercise, insulin=entry.insulin, notes=entry.notes)
         return StoredReading(out, patient_id, any(a.severity.value == "critical" for a in alerts))
 
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]:
@@ -215,13 +216,33 @@ class PostgresRepo:
                             from glucose_readings g left join alerts a on a.reading_id = g.id
                             where g.patient_id = %s and g.measured_at >= %s and g.measured_at < %s
                             group by g.id order by g.measured_at""", (patient_id, start, end))
+        linked = self._linked([r["id"] for r in rows])
         out = []
         for r in rows:
             alerts = [AlertOut(**a) for a in r["alerts"]]
             ro = ReadingOut(id=r["id"], value_mgdl=float(r["value_mgdl"]) if r["value_mgdl"] is not None else None,
                             range_flag=r["range_flag"], original_unit=r["original_unit"], context=r["context"], source=r["source"],
-                            measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts)
+                            measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts, **linked[r["id"]])
             out.append(StoredReading(ro, patient_id, any(a.severity.value == "critical" for a in alerts)))
+        return out
+
+    def _linked(self, ids: list[UUID]) -> dict[UUID, dict]:
+        """Meals, exercise, insulin and notes of these readings (FR-07, FR-08)."""
+        out: dict[UUID, dict] = {i: {"meals": [], "exercise": None, "insulin": [], "notes": None} for i in ids}
+        if not ids:
+            return out
+        with self._conn() as c:
+            for m in c.execute("select * from meals where reading_id = any(%s) order by eaten_at, created_at", (ids,)):
+                out[m["reading_id"]]["meals"].append(MealIn(
+                    description=m["description"], portion=m["portion"], food_item_id=m["food_item_id"], eaten_at=m["eaten_at"],
+                    carbs_g=float(m["carbs_g"]) if m["carbs_g"] is not None else None, source=m["source"]))
+            for x in c.execute("select * from activities where reading_id = any(%s)", (ids,)):
+                out[x["reading_id"]]["exercise"] = ExerciseIn(type=x["type"], duration_min=x["duration_min"], intensity=x["intensity"],
+                                                              started_at=x["started_at"], source=x["source"])
+            for i in c.execute("select * from insulin_doses where reading_id = any(%s) order by taken_at, created_at", (ids,)):
+                out[i["reading_id"]]["insulin"].append(InsulinIn(kind=i["kind"], units=float(i["units"]), taken_at=i["taken_at"], source=i["source"]))
+            for n in c.execute("select * from notes where reading_id = any(%s)", (ids,)):
+                out[n["reading_id"]]["notes"] = NoteIn(text=n["text"], is_medical=n["is_medical"], source=n["source"])
         return out
 
     # ---------------- food table

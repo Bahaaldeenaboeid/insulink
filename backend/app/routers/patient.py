@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..config import Settings
 from ..deps import get_repo, get_settings, patient_user
-from ..models import CarePlanOut, InstructionOut, JoinIn, ReadingIn, ReadingOut
-from ..repo import Repo, User, utcnow
+from ..models import CarePlanOut, CodeIn, InstructionOut, JoinIn, PlanPreviewOut, ReadingIn, ReadingOut
+from ..repo import Code, Repo, User, utcnow
 from ..services import delivery, rules, timeline
 from ..services.validation import EntryError, check_reading
 from .common import plan_out
@@ -60,13 +60,27 @@ def my_timeline(day: date = Query(..., description="YYYY-MM-DD"), user: User = D
     return {"day": day.isoformat(), "hours": timeline.day_by_hour(items, day, s.timezone)}
 
 
+def _valid_code(repo: Repo, text: str) -> Code:
+    code = repo.get_code(text)
+    if code is None or code.used_at is not None or code.expires_at < utcnow():
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "code_invalid", "message": "This code is not valid, already used or expired."})
+    return code
+
+
+@router.post("/links/preview", response_model=PlanPreviewOut)
+def preview_plan(body: CodeIn, _: User = Depends(patient_user), repo: Repo = Depends(get_repo)) -> PlanPreviewOut:
+    """FR-03: the patient sees the physician, care period, schedule and price before accepting. Changes nothing."""
+    link = repo.get_link(_valid_code(repo, body.code).link_id)
+    physician = repo.get_user(link.physician_id)
+    return PlanPreviewOut(physician_name=physician.name if physician else "", care_end=link.care_end, delivery=link.delivery,
+                          critical_bypass=link.critical_bypass, price=link.price)
+
+
 @router.post("/links/join", response_model=CarePlanOut)
 def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
                    s: Settings = Depends(get_settings)) -> CarePlanOut:
     """FR-03: the patient enters the physician's code and accepts the care plan and price."""
-    code = repo.get_code(body.code)
-    if code is None or code.used_at is not None or code.expires_at < utcnow():
-        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "code_invalid", "message": "This code is not valid, already used or expired."})
+    code = _valid_code(repo, body.code)
     if not body.accept_plan_and_price:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "plan_not_accepted", "message": "You must accept the care plan to join."})
     today = datetime.now(s.timezone).date()
