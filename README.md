@@ -14,13 +14,15 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Care plan: period, delivery schedule, price, one-time code | FR-02 – FR-04 | `POST /api/v1/physician/patients`, `POST /api/v1/links/join`, `PATCH /api/v1/links/{id}` |
 | Reading with meals, exercise, insulin and notes | FR-05, FR-07, FR-08 | `POST /api/v1/entries/readings` |
 | Checks: 1–1500 mg/dL, confirm > 600 / < 40, HI/LO, mmol/L | FR-10 | `app/services/validation.py` |
+| Voice entry, Arabic or English: fills a draft, the patient confirms | FR-09 | `POST /api/v1/ai/voice` |
+| Meter photo: reads value, date and time, the patient confirms | FR-06 | `POST /api/v1/ai/meter-photo` |
 | Timeline by day and hour | FR-11 | `GET /api/v1/entries/timeline` |
 | Limits and alerts set by the physician | FR-12 | `PUT /api/v1/patients/{id}/thresholds` |
 | Physician instruction rules → pop-up for the patient | FR-13 | `/api/v1/patients/{id}/instruction-rules` |
 | Data delivered on the physician's schedule; critical alerts at once | FR-03, BR-09 | `GET /api/v1/patients/{id}/readings` |
 | Audit log | FR-23 | every change |
 
-Not built yet: voice and meter photo (FR-06, FR-09), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion, the Flutter app and the doctor dashboard.
+Not built yet: the Palestinian food table contents (FR-07), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion, the Flutter app and the doctor dashboard.
 
 ## Run the backend on your computer
 
@@ -45,7 +47,20 @@ Open http://127.0.0.1:8000/docs to try every endpoint. Without `DATABASE_URL` th
 
 To use real keys locally, copy `.env.example` to `.env` (Git ignores it), fill it in, and add `--env-file .env` to the `uvicorn` command.
 
+## Voice and meter photo (AI services)
+
+1. Get free keys: [Groq](https://console.groq.com/keys) (speech to text) and [Gemini](https://aistudio.google.com/apikey) (fills the fields).
+2. Put them in `backend/.env` as `GROQ_API_KEY` and `GEMINI_API_KEY` (on Render: Environment Variables).
+3. **Send only fake test data** while the free tiers are used (SRS 8.3).
+
+The AI endpoints only return a draft. The app shows it, the patient corrects and confirms it, and the app then sends
+`POST /api/v1/entries/readings` with `"confirmed": true`. Without that, entries filled in by voice or photo are rejected.
+Carbohydrates come only from the `food_items` table or from the patient, never from the AI. Without keys the
+endpoints answer 503 and the patient types the entry (NFR-10).
+
 ## Tests
+
+The tests use a fake AI service, so they need no keys.
 
 ```bash
 cd backend

@@ -11,12 +11,12 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..models import (Context, DraftIssue, EntryDraft, ExerciseDraft, InsulinDraft, MealDraft, MeterFlag, NoteIn,
-                      RangeFlag, ReadingDraft, ReadingIn, Unit)
+from ..models import (Context, DraftIssue, EntryDraft, ExerciseDraft, InsulinDraft, MealDraft, MeterFlag, MeterPhotoOut,
+                      NoteIn, RangeFlag, ReadingDraft, ReadingIn, Unit)
 from ..repo import Food
 from .ai_client import AIServices
-from .prompts import VOICE_PROMPT, VOICE_SCHEMA
-from .validation import EXTREME_LOW, EntryError, check_reading, infer_context
+from .prompts import METER_PROMPT, METER_SCHEMA, VOICE_PROMPT, VOICE_SCHEMA
+from .validation import EXTREME_LOW, MAX_FUTURE, MAX_PAST, EntryError, check_reading, infer_context
 
 
 class ExtractionFailed(Exception):
@@ -185,3 +185,94 @@ async def extract_voice(ai: AIServices, transcript: str, foods: list[Food], now:
     rows = "\n".join(f"{i} | {f.name_ar} | {f.name_en} | {f.portion}" for i, f in enumerate(foods, 1)) or "(empty)"
     full = (prompt or VOICE_PROMPT).replace("{now}", now.astimezone(tz).strftime("%A %Y-%m-%dT%H:%M")).replace("{foods}", rows)
     return voice_draft(await ask(ai, VoiceAnswer, full, transcript, VOICE_SCHEMA), foods, now, tz)
+
+
+# ---------------------------------------------------------------------------
+# Meter photo (FR-06)
+# ---------------------------------------------------------------------------
+class MValue(_AI):
+    found: bool
+    value: Optional[float] = None
+
+
+class MUnit(_AI):
+    found: bool
+    value: Optional[Unit] = None
+
+
+class MFlag(_AI):
+    found: bool
+    value: Optional[MeterFlag] = None
+
+
+class MDate(_AI):
+    found: bool
+    year: Optional[int] = None
+    month: Optional[int] = None
+    day: Optional[int] = None
+
+
+class MTime(_AI):
+    found: bool
+    hour: Optional[int] = None
+    minute: Optional[int] = None
+
+
+class MeterAnswer(_AI):
+    value: MValue
+    unit: MUnit
+    date: MDate
+    time: MTime
+    range_flag: MFlag
+
+
+class NoValueFound(Exception):
+    """The photo is unclear (UC-04 3c)."""
+
+
+def meter_time(a: MeterAnswer, taken_at: datetime, tz: ZoneInfo) -> Optional[datetime]:
+    """The date and time shown on the meter; None if the meter shows no time or an impossible one.
+
+    Many meters show no year, and some show only the time. The newest date that is not after the photo is used.
+    """
+    if not a.time.found or a.time.hour is None or a.time.minute is None:
+        return None
+    photo = taken_at.astimezone(tz)
+    d = a.date if a.date.found and a.date.month is not None and a.date.day is not None else None
+    try:
+        if d is None:
+            t = photo.replace(hour=a.time.hour, minute=a.time.minute, second=0, microsecond=0)
+            return t if t <= photo + MAX_FUTURE else t - timedelta(days=1)
+        t = datetime(d.year or photo.year, d.month, d.day, a.time.hour, a.time.minute, tzinfo=tz)
+        if d.year is None and t > photo + MAX_FUTURE:
+            t = t.replace(year=t.year - 1)
+        return t
+    except ValueError:  # e.g. month 13
+        return None
+
+
+def meter_result(a: MeterAnswer, taken_at: datetime, now: datetime, tz: ZoneInfo) -> MeterPhotoOut:
+    flag = a.range_flag.value if a.range_flag.found else None
+    value = a.value.value if a.value.found else None
+    if (flag is None) == (value is None):  # nothing readable, or two answers that contradict each other
+        raise NoValueFound
+    unit = a.unit.value if a.unit.found else None
+
+    issues = []
+    shown = meter_time(a, taken_at, tz)
+    if shown and not (now - MAX_PAST <= shown <= now + MAX_FUTURE):  # the meter's own clock is often wrong
+        issues.append(DraftIssue(field="reading.measured_at", code="meter_clock",
+                                 message="The date on the meter does not look right, so the time of the photo is used. Please check it."))
+        shown = None
+    measured = shown or taken_at.astimezone(tz)
+    context = infer_context(measured, has_meal=False)
+    draft = ReadingDraft(value=value, unit=unit or Unit.mgdl, meter_flag=flag, range_flag=range_flag(flag), context=context,
+                         measured_at=measured, time_found=shown is not None)
+    issues += reading_issues(draft, unit is not None, False, now, tz)
+    return MeterPhotoOut(value=value, unit=draft.unit, meter_flag=flag, range_flag=draft.range_flag, measured_at=measured,
+                         time_source="meter" if shown else "photo", context=context, issues=issues)
+
+
+async def extract_meter(ai: AIServices, jpeg: bytes, taken_at: datetime, now: datetime, tz: ZoneInfo, prompt: str = "") -> MeterPhotoOut:
+    answer = await ask(ai, MeterAnswer, prompt or METER_PROMPT, "Read this glucose meter.", METER_SCHEMA, jpeg)
+    return meter_result(answer, taken_at, now, tz)

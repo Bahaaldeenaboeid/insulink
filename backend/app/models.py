@@ -189,6 +189,17 @@ class VoiceOut(BaseModel):
     issues: list[DraftIssue] = Field(default_factory=list)
 
 
+class MeterPhotoOut(BaseModel):
+    value: Optional[float] = None
+    unit: Unit
+    meter_flag: Optional[MeterFlag] = None
+    range_flag: RangeFlag
+    measured_at: datetime
+    time_source: str  # "meter" = shown on the screen, "photo" = when the photo was taken
+    context: Context  # suggestion; the patient can change it
+    issues: list[DraftIssue] = Field(default_factory=list)
+
+
 class AlertOut(BaseModel):
     type: str
     severity: Severity

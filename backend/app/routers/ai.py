@@ -1,20 +1,21 @@
-"""AI-assisted entry: voice note (FR-09). It returns a draft; it never saves an entry (BR-03)."""
+"""AI-assisted entry: voice note (FR-09) and meter photo (FR-06). They return a draft and never save an entry (BR-03)."""
 from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from io import BytesIO
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from tinytag import TinyTag
 
 from ..config import Settings
 from ..deps import get_ai, get_repo, get_settings, patient_user
-from ..models import VoiceOut
+from ..models import MeterPhotoOut, VoiceOut
 from ..repo import Repo, User, utcnow
-from ..services import extraction
+from ..services import extraction, photo
 from ..services.ai_client import AIServices, AIUnavailable
 
 log = logging.getLogger("insulink.ai")
@@ -75,3 +76,27 @@ async def voice(audio: UploadFile = File(...), _: User = Depends(patient_user), 
         raise _unavailable("voice", str(e) or type(e).__name__, message="Voice is not available now. Please type the entry.",
                            transcript=transcript or None)
     return VoiceOut(transcript=transcript, language=extraction.spoken_language(transcript), draft=draft, issues=issues)
+
+
+@router.post("/meter-photo", response_model=MeterPhotoOut)
+async def meter_photo(image: UploadFile = File(...),
+                      taken_at: Optional[datetime] = Form(None, description="When the photo was taken; used if the meter shows no time"),
+                      _: User = Depends(patient_user), ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> MeterPhotoOut:
+    """Photo of the meter screen → value, unit, date and time for the patient to check."""
+    data = await _read(image)
+    try:
+        jpeg, photo_time = await run_in_threadpool(photo.prepare, data)
+    except photo.BadPhoto:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, {"code": "image_unreadable", "message": "Send a clear JPEG or PNG photo."})
+    now = utcnow()
+    taken = taken_at or photo_time or now
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=s.timezone)
+    try:
+        async with asyncio.timeout(s.ai_timeout_s):  # NFR-10
+            return await extraction.extract_meter(ai, jpeg, taken, now, s.timezone, s.meter_prompt)
+    except extraction.NoValueFound:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "no_value", "message":
+                            "The value could not be read. Please take the photo again, or enter the reading by typing or voice."})
+    except (AIUnavailable, extraction.ExtractionFailed, TimeoutError) as e:
+        raise _unavailable("photo", str(e) or type(e).__name__, message="Photo reading is not available now. Please type the reading or use voice.")
