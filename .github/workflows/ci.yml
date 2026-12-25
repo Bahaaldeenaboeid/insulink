@@ -29,3 +29,15 @@ jobs:
           psql -h localhost -U postgres -c "create database rls_test"
           psql -h localhost -U postgres -d rls_test -v ON_ERROR_STOP=1 -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql
           psql -h localhost -U postgres -d rls_test -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
+  windows-setup:
+    # Proves that the setup script works on a real Windows machine.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up the backend and run the tests
+        shell: cmd
+        working-directory: backend
+        run: powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1

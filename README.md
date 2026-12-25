@@ -24,14 +24,26 @@ Not built yet: voice and meter photo (FR-06, FR-09), pattern detection and repor
 
 ## Run the backend on your computer
 
+**Windows** (creates `.venv`, installs the packages and runs the tests; Python 3.11 – 3.13):
+
+```powershell
+cd backend
+powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+**Linux / macOS:**
+
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
 Open http://127.0.0.1:8000/docs to try every endpoint. Without `DATABASE_URL` the API uses an in-memory store (data is lost on restart).
+
+To use real keys locally, copy `.env.example` to `.env` (Git ignores it), fill it in, and add `--env-file .env` to the `uvicorn` command.
 
 ## Tests
 
