@@ -5,7 +5,7 @@ Bethlehem University – Software Engineering capstone · Muhammad Ayyad (202303
 
 The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requirement IDs (FR-xx, NFR-xx) in the code refer to it.
 
-## What is built so far (weeks 1–2 of the SRS plan)
+## What is built so far
 
 | Part | Requirements | Where |
 |---|---|---|
@@ -22,10 +22,15 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Data delivered on the physician's schedule; critical alerts at once | FR-03, BR-09 | `GET /api/v1/patients/{id}/readings` |
 | Audit log | FR-23 | every change |
 | Plan preview before joining | FR-03 | `POST /api/v1/links/preview` |
-| **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading with meals, exercise, insulin and notes, instruction pop-up, timeline | FR-01, FR-03, FR-05, FR-07, FR-08, FR-10, FR-11, FR-13, FR-24 | `client/` |
+| Consent for AI services abroad; can be withdrawn at any time | FR-24, SRS 8.3 | `POST /api/v1/consents`, `DELETE /api/v1/consents/cross_border` |
+| Report of abnormal readings with what was recorded before them, possible reasons by fixed rules, and an AI-worded summary | FR-17, FR-18 | `POST /api/v1/patients/{id}/reports` |
+| Unusual readings for this patient (Isolation Forest, runs on the server) | FR-15 | `GET /api/v1/patients/{id}/unusual` |
+| Alerts open / reviewed; patient list with critical patients first | FR-16, FR-ANA-003 | `GET /api/v1/physician/patients` |
+| **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading by typing, **voice** or **meter photo**, instruction pop-up, timeline | FR-01, FR-03, FR-05 – FR-11, FR-13, FR-24 | `client/` |
+| **Physician dashboard** (same app, in the browser): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
 
-Not built yet: the Palestinian food table contents (FR-07), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion and the doctor dashboard.
-In the app: voice and meter-photo screens, food search, offline entries, notifications.
+Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export and deletion.
+In the app: food search, offline entries, notifications.
 
 ## Run the backend on your computer
 
@@ -50,7 +55,7 @@ Open http://127.0.0.1:8000/docs to try every endpoint. Without `DATABASE_URL` th
 
 To use real keys locally, copy `.env.example` to `.env` (Git ignores it), fill it in, and add `--env-file .env` to the `uvicorn` command.
 
-## Run the patient app on your computer
+## Run the app on your computer
 
 No Supabase account is needed: `dev_server.py` runs the real API with a stand-in for sign-in and a demo physician.
 It keeps everything in memory, so use invented data. In one terminal:
@@ -60,7 +65,10 @@ cd backend
 .\.venv\Scripts\python.exe dev_server.py
 ```
 
-It prints a code for joining the demo physician. In a second terminal:
+Two demo accounts with four weeks of invented data are ready, a physician and a patient: see `DEMO_DOCTOR` and
+`DEMO_PATIENT` in `dev_server.py`. It also prints a code for joining the demo physician with a new account.
+With `GROQ_API_KEY` and `GEMINI_API_KEY` in `backend/.env` it uses the real AI services; without them it shows fixed
+answers marked DEMO. In a second terminal:
 
 ```powershell
 cd client
@@ -71,13 +79,16 @@ Use `flutter run` with an Android emulator open for the phone version. With real
 `--dart-define=API_URL=https://… --dart-define=SUPABASE_URL=https://… --dart-define=SUPABASE_ANON_KEY=…`
 (only the public anon key, never the service-role key).
 
-## Voice and meter photo (AI services)
+## AI services: voice, meter photo and report summary
 
-1. Get free keys: [Groq](https://console.groq.com/keys) (speech to text) and [Gemini](https://aistudio.google.com/apikey) (fills the fields).
+1. Get free keys: [Groq](https://console.groq.com/keys) (speech to text) and [Gemini](https://aistudio.google.com/apikey) (fills the fields, reads the photo, words the summary).
 2. Put them in `backend/.env` as `GROQ_API_KEY` and `GEMINI_API_KEY` (on Render: Environment Variables).
 3. **Send only fake test data** while the free tiers are used (SRS 8.3).
 
-The AI endpoints only return a draft. The app shows it, the patient corrects and confirms it, and the app then sends
+Patients and physicians need no keys of their own; the keys stay on the server. The patient agrees once before anything is sent.
+The summary request has no name, no id and no free-text notes. A summary with a number that is not in the report is discarded.
+
+The two entry endpoints only return a draft. The app shows it, the patient corrects and confirms it, and the app then sends
 `POST /api/v1/entries/readings` with `"confirmed": true`. Without that, entries filled in by voice or photo are rejected.
 Carbohydrates come only from the `food_items` table or from the patient, never from the AI. Without keys the
 endpoints answer 503 and the patient types the entry (NFR-10).
@@ -106,8 +117,12 @@ GitHub Actions runs all of these on every push (`.github/workflows/ci.yml`).
 
 1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`.
    Do **not** run `supabase/tests/auth_stub.sql` on Supabase.
-2. **Render:** New → Blueprint → choose this repository (`render.yaml`). Fill in the environment variables from `backend/.env.example`
-   (`DATABASE_URL` = Supabase "Session pooler" connection string, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`).
-3. **Keep-alive:** in GitHub → Settings → Secrets → Actions, add `API_URL` (your Render address). The daily workflow pings `/health` (NFR-04).
+2. **Supabase:** Authentication → URL Configuration → set *Site URL* to the address of the web app (step 3), so that the
+   confirmation email leads back to it.
+3. **Render:** New → Blueprint → choose this repository (`render.yaml`). Fill in the environment variables from `backend/.env.example`
+   (`DATABASE_URL` = Supabase "Session pooler" connection string, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `GROQ_API_KEY`, `GEMINI_API_KEY`).
+   It creates two free services: `insulink-api` (backend) and `insulink-app` (web app and physician dashboard). For `insulink-app` fill in
+   `API_URL` (the address of `insulink-api`), `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the **public** key, never the service-role key).
+4. **Keep-alive:** in GitHub → Settings → Secrets → Actions, add `API_URL` (your Render address). The daily workflow pings `/health` (NFR-04).
 
 Never put keys or passwords in the code; use environment variables.

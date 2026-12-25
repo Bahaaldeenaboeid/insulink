@@ -87,19 +87,22 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  bool _agree = false;
+  final _name = TextEditingController(), _specialty = TextEditingController(), _workplace = TextEditingController();
+  bool _agree = false, _physician = false;
 
   @override
   void dispose() {
     _name.dispose();
+    _specialty.dispose();
+    _workplace.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
     final app = AppState.of(context);
-    await app.api.createProfile(_name.text.trim(), app.locale.languageCode, Config.consentVersion);
+    await app.api.createProfile(_name.text.trim(), app.locale.languageCode, Config.consentVersion,
+        specialty: _physician ? _specialty.text.trim() : null, workplace: _physician ? _workplace.text.trim() : null);
     await app.refresh();
   }
 
@@ -111,19 +114,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: Form(
         key: _form,
         child: PageBody(children: [
+          SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(value: false, icon: const Icon(Icons.person), label: Text(s('i_patient'))),
+              ButtonSegment(value: true, icon: const Icon(Icons.medical_services_outlined), label: Text(s('i_physician'))),
+            ],
+            selected: {_physician},
+            onSelectionChanged: (v) => setState(() => _physician = v.first),
+          ),
           TextFormField(
             controller: _name,
             maxLength: 120,
             decoration: InputDecoration(labelText: s('full_name')),
             validator: (v) => v!.trim().isEmpty ? s('required') : null,
           ),
+          if (_physician)
+            for (final (c, label, max) in [(_specialty, 'specialty', 120), (_workplace, 'workplace', 200)])
+              TextFormField(
+                controller: c,
+                maxLength: max,
+                decoration: InputDecoration(labelText: s(label)),
+                validator: (v) => v!.trim().isEmpty ? s('required') : null,
+              ),
           Text(s('consent_title'), style: Theme.of(context).textTheme.titleMedium),
-          Text(s('consent_text')),
+          Text(s(_physician ? 'consent_text_physician' : 'consent_text')),
           CheckboxListTile(
             value: _agree,
             onChanged: (v) => setState(() => _agree = v!),
             controlAffinity: ListTileControlAffinity.leading,
-            title: Text(s('consent_agree')),
+            title: Text(s(_physician ? 'consent_agree_physician' : 'consent_agree')),
           ),
           ActionButton(label: s('continue'), onPressed: _agree ? _submit : null),
           TextButton(onPressed: AppState.of(context).api.signOut, child: Text(s('sign_out'))),
@@ -131,18 +150,4 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
-}
-
-/// A physician account cannot use the patient app (FR-01).
-class PhysicianScreen extends StatelessWidget {
-  const PhysicianScreen({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(actions: const [LanguageButton()]),
-        body: PageBody(children: [
-          const Icon(Icons.medical_services_outlined, size: 48),
-          Text(S.of(context)('patients_only'), textAlign: TextAlign.center),
-          OutlinedButton(onPressed: AppState.of(context).api.signOut, child: Text(S.of(context)('sign_out'))),
-        ]),
-      );
 }

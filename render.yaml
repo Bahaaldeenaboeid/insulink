@@ -1,4 +1,4 @@
-# Render Blueprint – free web service for the Insulink backend (SRS Section 5.4)
+# Render Blueprint – free services for the Insulink backend and the web app with the physician dashboard (SRS Section 5.4)
 services:
   - type: web
     name: insulink-api
@@ -25,3 +25,25 @@ services:
         generateValue: true
       - key: APP_TIMEZONE
         value: Asia/Hebron
+      - key: OPENBLAS_NUM_THREADS # keeps memory low on the 512 MB server
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+  - type: web
+    name: insulink-app
+    runtime: static
+    rootDir: client
+    buildCommand: >-
+      git clone --depth 1 -b 3.41.1 https://github.com/flutter/flutter.git "$HOME/flutter" &&
+      "$HOME/flutter/bin/flutter" build web --release
+      --dart-define=API_URL="$API_URL"
+      --dart-define=SUPABASE_URL="$SUPABASE_URL"
+      --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+    staticPublishPath: build/web
+    envVars: # these three are public and end up in the app; never put a secret key here
+      - key: API_URL # address of insulink-api, e.g. https://insulink-api.onrender.com
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY # the public anon / publishable key, NEVER the service-role / secret key
+        sync: false

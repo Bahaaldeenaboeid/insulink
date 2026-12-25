@@ -43,6 +43,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - run: flutter build web --release # what Render builds for the dashboard
   windows-setup:
     # Proves that the setup script works on a real Windows machine.
     runs-on: windows-latest

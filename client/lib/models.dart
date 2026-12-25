@@ -39,10 +39,12 @@ DateTime? _time(dynamic v) => v == null ? null : DateTime.parse(v as String).toL
 double? _num(dynamic v) => (v as num?)?.toDouble();
 
 class Meal {
-  Meal({required this.description, this.portion, this.carbs, this.at});
+  Meal({required this.description, this.portion, this.carbs, this.foodId, this.at, this.source = 'text'});
   final String description;
   final String? portion;
   final double? carbs;
+  final String? foodId; // row of the Palestinian food table the carbohydrates come from
+  final String source;
   final DateTime? at;
 
   factory Meal.fromJson(Map<String, dynamic> j) =>
@@ -51,14 +53,16 @@ class Meal {
         'description': description,
         'portion': ?portion,
         'carbs_g': ?carbs,
+        'food_item_id': ?foodId,
+        'source': source,
         if (at != null) 'eaten_at': isoUtc(at!),
       };
 }
 
 class Exercise {
-  Exercise({required this.type, required this.minutes, this.intensity, this.at});
-  final String type;
-  final int minutes;
+  Exercise({required this.type, required this.minutes, this.intensity, this.at, this.source = 'text'});
+  final String type, source;
+  final int? minutes; // null only in a voice draft: the patient must complete it
   final String? intensity;
   final DateTime? at;
 
@@ -68,19 +72,21 @@ class Exercise {
         'type': type,
         'duration_min': minutes,
         'intensity': ?intensity,
+        'source': source,
         if (at != null) 'started_at': isoUtc(at!),
       };
 }
 
 class Insulin {
-  Insulin({required this.kind, required this.units, this.at});
-  final String kind;
-  final double units;
+  Insulin({required this.kind, required this.units, this.at, this.source = 'text'});
+  final String? kind; // kind and units are null only in a voice draft: the patient must complete them
+  final double? units;
+  final String source;
   final DateTime? at;
 
   factory Insulin.fromJson(Map<String, dynamic> j) =>
-      Insulin(kind: j['kind'], units: _num(j['units'])!, at: _time(j['taken_at']));
-  Map<String, dynamic> toJson() => {'kind': kind, 'units': units, if (at != null) 'taken_at': isoUtc(at!)};
+      Insulin(kind: j['kind'], units: _num(j['units']), at: _time(j['taken_at']));
+  Map<String, dynamic> toJson() => {'kind': kind, 'units': units, 'source': source, if (at != null) 'taken_at': isoUtc(at!)};
 }
 
 class Instruction {
@@ -97,7 +103,8 @@ enum GlucoseStatus { veryLow, low, high, veryHigh, postMeal }
 
 class Reading {
   Reading.fromJson(Map<String, dynamic> j)
-      : valueMgdl = _num(j['value_mgdl']),
+      : id = j['id'],
+        valueMgdl = _num(j['value_mgdl']),
         flag = j['range_flag'],
         unit = j['original_unit'],
         context = j['context'],
@@ -111,7 +118,7 @@ class Reading {
         note = j['notes']?['text'];
 
   final double? valueMgdl;
-  final String flag, unit, context, source;
+  final String id, flag, unit, context, source;
   final DateTime at;
   final List<Map<String, dynamic>> alerts;
   final List<Instruction> instructions;
@@ -120,6 +127,7 @@ class Reading {
   final List<Insulin> insulin;
   final String? note;
 
+  bool get needsReview => alerts.any((a) => a['reviewed'] != true);
   bool get isCritical => alerts.any((a) => a['severity'] == 'critical');
 
   /// In the unit the patient used; "HI" / "LO" when the meter gave no number.
@@ -162,4 +170,116 @@ class CarePlan {
   final List<int> weekdays;
   final bool criticalNow, priceAccepted;
   final double? amount;
+}
+
+// ---------------- physician dashboard
+
+/// One row of the patient list (FR-16).
+class DoctorPatient {
+  DoctorPatient.fromJson(Map<String, dynamic> j)
+      : linkId = j['link_id'],
+        id = j['patient_id'],
+        name = j['patient_name'],
+        status = j['status'],
+        attention = j['attention'],
+        openAlerts = j['open_alerts'] ?? 0,
+        lastEntry = _time(j['last_entry_at']),
+        code = j['code'],
+        plan = CarePlan.fromJson(j);
+
+  final String linkId, name, status;
+  final String? id, attention, code;
+  final int openAlerts;
+  final DateTime? lastEntry;
+  final CarePlan plan;
+
+  /// "Expiring soon" in the last 7 days (FR-LINK-003).
+  bool get endsSoon =>
+      status == 'active' && plan.end != null && plan.end!.isBefore(DateTime.now().add(const Duration(days: 7)));
+}
+
+/// Limits in mg/dL, set by the physician (FR-12).
+class Limits {
+  Limits.fromJson(Map<String, dynamic> j)
+      : criticalLow = _num(j['critical_low'])!,
+        low = _num(j['low'])!,
+        high = _num(j['high'])!,
+        criticalHigh = _num(j['critical_high'])!,
+        postMeal = _num(j['post_meal_high']);
+  final double criticalLow, low, high, criticalHigh;
+  final double? postMeal;
+
+  /// -1 below, 0 inside, 1 above. HI and LO count too.
+  int side(Reading r) {
+    if (r.flag == 'below_range') return -1;
+    if (r.flag == 'above_range') return 1;
+    return r.valueMgdl! < low ? -1 : (r.valueMgdl! > high ? 1 : 0);
+  }
+}
+
+/// An instruction the patient sees when a reading matches (FR-13).
+class Rule {
+  Rule.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        condition = j['condition'],
+        value = _num(j['value_mgdl'])!,
+        context = j['context'],
+        message = j['message'],
+        active = j['active'];
+  final String id, condition, message;
+  final double value;
+  final String? context;
+  final bool active;
+}
+
+class ReportEvent {
+  ReportEvent.fromJson(Map<String, dynamic> j)
+      : kind = j['kind'],
+        at = _time(j['at'])!,
+        source = j['source'],
+        text = j['text'],
+        portion = j['portion'],
+        amount = _num(j['amount']);
+  final String kind, source, text;
+  final DateTime at;
+  final String? portion;
+  final double? amount;
+}
+
+class ReportRow {
+  ReportRow.fromJson(Map<String, dynamic> j)
+      : at = _time(j['measured_at'])!,
+        value = j['range_flag'] == 'above_range' ? 'HI' : (j['range_flag'] == 'below_range' ? 'LO' : plain(j['value_mgdl'])),
+        context = j['context'],
+        source = j['source'],
+        status = j['severity'] == 'watch'
+            ? GlucoseStatus.postMeal
+            : switch ((j['direction'], j['severity'])) {
+                ('low', 'critical') => GlucoseStatus.veryLow,
+                ('low', _) => GlucoseStatus.low,
+                (_, 'critical') => GlucoseStatus.veryHigh,
+                _ => GlucoseStatus.high,
+              },
+        events = [for (final e in j['events']) ReportEvent.fromJson(e)],
+        reasons = (j['reasons'] as List).cast<String>();
+  final DateTime at;
+  final String value, context, source;
+  final GlucoseStatus status;
+  final List<ReportEvent> events;
+  final List<String> reasons;
+}
+
+/// Abnormal readings with what was recorded before them, and the AI-worded summary (FR-17, FR-18).
+class Report {
+  Report.fromJson(Map<String, dynamic> j)
+      : readings = j['stats']['readings'],
+        low = j['stats']['low'],
+        high = j['stats']['high'],
+        rows = [for (final r in j['rows']) ReportRow.fromJson(r)],
+        summary = j['summary'],
+        summaryStatus = j['summary_status'];
+  final int readings, low, high;
+  final List<ReportRow> rows;
+  final String? summary;
+  final String summaryStatus;
 }

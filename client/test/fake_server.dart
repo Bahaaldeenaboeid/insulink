@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:insulink/api.dart';
 import 'package:insulink/app_state.dart';
+import 'package:insulink/devices.dart';
 
 class MemoryStore implements Store {
   final values = <String, String>{};
@@ -21,19 +23,43 @@ Map<String, dynamic> reading({num? value = 120, List alerts = const [], List ins
       'measured_at': (at ?? DateTime.now()).toUtc().toIso8601String(), 'alerts': alerts, 'instructions': instructions, ...extra,
     };
 
+class FakeRecorder implements VoiceRecorder {
+  FakeRecorder(this.server);
+  final FakeServer server;
+  @override
+  Future<bool> start() async => server.microphone;
+  @override
+  Future<Uint8List> stop() async => wavFile(Uint8List(8), 16000);
+  @override
+  Future<void> dispose() async => server.recordersClosed++;
+}
+
 /// Answers like the backend and Supabase Auth. Tests change the fields to choose the answers.
 class FakeServer {
   bool profile = true, linked = false, offline = false, confirmEmail = false, refreshWorks = true;
   String role = 'patient';
   int expiresIn = 3600, refreshes = 0;
-  bool reject401Once = false;
+  bool reject401Once = false, aiConsent = true, microphone = true;
+  int recordersClosed = 0;
+  Uint8List? photo = Uint8List(4);
+  bool? usedCamera;
+  http.Response Function()? onVoice, onPhoto;
+  List<Map<String, dynamic>> patients = [], patientReadings = [], rules = [];
+  Map<String, dynamic>? limits;
+  Map<String, dynamic>? report;
+  final uploads = <String, String>{}; // path -> body of the upload
   List<Map<String, dynamic>> today = [];
   final posted = <String, List<Map<String, dynamic>>>{};
   http.Response Function(Map<String, dynamic> entry)? onReading;
 
   final store = MemoryStore();
   late final api = Api(store: store, apiUrl: 'http://api', authUrl: 'http://auth', anonKey: 'anon', client: MockClient(_answer));
-  late final state = AppState(api);
+  late final state = AppState(api, devices: Devices(
+      recorder: () => FakeRecorder(this),
+      photo: ({required camera}) async {
+        usedCamera = camera;
+        return photo;
+      }));
 
   /// Starts signed in, in English unless the test says otherwise.
   Future<void> signedIn({String language = 'en'}) async {
@@ -54,8 +80,10 @@ class FakeServer {
   Future<http.Response> _answer(http.Request r) async {
     if (offline) throw http.ClientException('no connection');
     final path = r.url.path;
-    final body = r.body.isEmpty ? <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
-    if (r.method == 'POST') posted.putIfAbsent(path, () => []).add(body);
+    final upload = r.headers['content-type']?.startsWith('multipart') ?? false;
+    if (upload) uploads[path] = latin1.decode(r.bodyBytes);
+    final body = upload || r.body.isEmpty ? <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.method != 'GET') posted.putIfAbsent(path, () => []).add(body);
     if (path.startsWith('/auth/v1/')) {
       if (r.url.queryParameters['grant_type'] == 'refresh_token') {
         refreshes++;
@@ -71,9 +99,40 @@ class FakeServer {
       reject401Once = false;
       return error(401, 'invalid_token');
     }
+    if (path.startsWith('/api/v1/patients/')) {
+      switch (path.split('/').skip(5).join('/')) {
+        case 'readings':
+          return json({'readings': patientReadings, 'waiting_for_next_delivery': 0, 'next_delivery': null});
+        case 'thresholds':
+          if (r.method == 'PUT') limits = body;
+          return json({'thresholds': limits});
+        case 'unusual':
+          return json({'status': 'ready', 'reading_ids': ['odd']});
+        case 'instruction-rules':
+          if (r.method == 'POST') rules.add({'id': '1', ...body, 'active': true});
+          return r.method == 'POST' ? json(rules.last, 201) : http.Response.bytes(utf8.encode(jsonEncode(rules)), 200);
+        case 'reports':
+          return json(report!);
+      }
+      return http.Response('', 204); // mark reviewed
+    }
     switch (path.replaceFirst('/api/v1', '')) {
+      case '/ai/voice':
+        return onVoice!();
+      case '/ai/meter-photo':
+        return onPhoto!();
+      case '/consents':
+        aiConsent = true;
+        return json({'ai_consent': true}, 201);
+      case '/consents/cross_border':
+        aiConsent = false;
+        return json({'ai_consent': false});
+      case '/physician/patients':
+        return r.method == 'POST'
+            ? json({...plan, ...body, 'link_id': 'l', 'patient_id': null, 'status': 'pending', 'code': 'CODE2345'}, 201)
+            : http.Response.bytes(utf8.encode(jsonEncode(patients)), 200);
       case '/me':
-        return profile ? json({'id': 'u', 'role': role, 'name': 'Lina'}) : error(403, 'no_profile');
+        return profile ? json({'id': 'u', 'role': role, 'name': 'Lina', 'ai_consent': aiConsent}) : error(403, 'no_profile');
       case '/me/profile':
         profile = true;
         return json({'id': 'u'}, 201);

@@ -6,6 +6,7 @@ import '../app_state.dart';
 import '../models.dart';
 import '../strings.dart';
 import '../widgets.dart';
+import 'ai_entry.dart';
 
 /// Checks a typed number against the same limits as the backend.
 FormFieldValidator<String> number(S s, num min, num max, {bool optional = false, bool whole = false}) => (v) {
@@ -18,8 +19,11 @@ FormFieldValidator<String> number(S s, num min, num max, {bool optional = false,
 const _decimal = TextInputType.numberWithOptions(decimal: true);
 
 /// A new reading with optional meals, exercise, insulin and notes (FR-05, FR-07, FR-08, FR-10).
+enum StartWith { typing, voice, photo }
+
 class ReadingFormScreen extends StatefulWidget {
-  const ReadingFormScreen({super.key});
+  const ReadingFormScreen({super.key, this.start = StartWith.typing});
+  final StartWith start;
   @override
   State<ReadingFormScreen> createState() => _ReadingFormScreenState();
 }
@@ -36,6 +40,22 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   final _insulin = <Insulin>[];
   Exercise? _exercise;
   bool _medical = false;
+  String _source = 'text', _noteSource = 'text'; // how the value and the note were entered (FR-10 e)
+  String? _transcript;
+  List<({String code, String detail})> _check = const []; // what the patient should look at in a draft
+
+  bool get _usesAi => [_source, if (_note.text.trim().isNotEmpty) _noteSource, ?_exercise?.source,
+        for (final m in _meals) m.source, for (final i in _insulin) i.source].any((x) => x != 'text');
+  bool get _incomplete =>
+      (_exercise != null && _exercise!.minutes == null) || _insulin.any((i) => i.kind == null || i.units == null);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.start != StartWith.typing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.start == StartWith.voice ? _speak() : _photograph());
+    }
+  }
 
   String get _shownContext => _context ?? suggestContext(_at, hasMeal: _meals.isNotEmpty);
   bool get _dirty =>
@@ -54,6 +74,78 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
     super.dispose();
   }
 
+  // ---------------- filled in by AI, checked by the patient (FR-06, FR-09, BR-03)
+  Future<void> _speak() async {
+    if (!await agreeToAi(context) || !mounted) return;
+    final r = await showDialog<VoiceResult>(context: context, barrierDismissible: false, builder: (_) => const VoiceDialog());
+    if (r == null || !mounted) return;
+    setState(() {
+      _transcript = r.transcript;
+      if (r.draft case final j?) {
+        _useVoice(j);
+      } else if (r.transcript case final text?) {
+        _addNote(text, medical: false); // keep what was said
+      }
+    });
+  }
+
+  void _addNote(String text, {required bool medical}) {
+    _note.text = [_note.text.trim(), text].where((x) => x.isNotEmpty).join('\n');
+    _noteSource = 'voice';
+    _medical = _medical || medical;
+  }
+
+  List<({String code, String detail})> _issues(Map<String, dynamic> j) => [
+        for (final i in j['issues']) (code: i['code'] as String, detail: ''),
+      ];
+
+  void _useReading(Map<String, dynamic> r, String source) {
+    _source = source;
+    _meter = r['meter_flag'];
+    _value.text = r['value'] == null ? '' : plain(r['value']);
+    _unit = r['unit'];
+    _at = DateTime.parse(r['measured_at']).toLocal();
+    if (source == 'voice') _context = r['context']; // a photo says nothing about meals: keep the choice or the suggestion
+  }
+
+  void _useVoice(Map<String, dynamic> j) {
+    final d = j['draft'], r = d['reading'] as Map<String, dynamic>;
+    var check = _issues(j);
+    final said = r['value'] != null || r['meter_flag'] != null;
+    final filled = _value.text.trim().isNotEmpty || _meter != null;
+    if (said && !filled) {
+      _useReading(r, 'voice');
+      if (r['time_found'] != true) check.add((code: 'time_now', detail: ''));
+    } else if (filled) {
+      // a value already typed or read from the photo is never replaced by voice
+      check = [for (final i in check) if (!const {'missing_value', 'check_unit', 'typing_error', 'confirm_extreme'}.contains(i.code)) i];
+      if (said) check.add((code: 'kept_value', detail: '${r['meter_flag'] ?? plain(r['value'])}'));
+    }
+    DateTime? at(dynamic v) => v == null ? null : DateTime.parse(v).toLocal();
+    for (final m in d['meals']) {
+      _meals.add(Meal(description: m['description'], portion: m['portion'], carbs: (m['carbs_g'] as num?)?.toDouble(),
+          foodId: m['food_item_id'], at: at(m['eaten_at']), source: 'voice'));
+    }
+    if (d['exercise'] case final x?) {
+      _exercise = Exercise(type: x['type'], minutes: x['duration_min'], intensity: x['intensity'], at: at(x['started_at']), source: 'voice');
+    }
+    for (final i in d['insulin']) {
+      _insulin.add(Insulin(kind: i['kind'], units: (i['units'] as num?)?.toDouble(), at: at(i['taken_at']), source: 'voice'));
+    }
+    if (d['notes'] case final n?) _addNote(n['text'], medical: n['is_medical']);
+    _check = check;
+  }
+
+  Future<void> _photograph() async {
+    if (!await agreeToAi(context) || !mounted) return;
+    final j = await showDialog<Map<String, dynamic>>(context: context, barrierDismissible: false, builder: (_) => const PhotoDialog());
+    if (j == null || !mounted) return;
+    setState(() {
+      _useReading(j, 'photo');
+      _check = [..._issues(j), if (j['time_source'] == 'photo') (code: 'time_photo', detail: '')];
+    });
+  }
+
   Future<void> _pickTime() async {
     final now = DateTime.now();
     final d = await showDatePicker(
@@ -69,15 +161,17 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
         'unit': _unit,
         'context': _shownContext,
         'measured_at': isoUtc(_at),
-        'source': 'text',
+        'source': _source,
+        if (_usesAi) 'confirmed': true, // the patient saw the draft and pressed Save (BR-03)
         'meals': [for (final m in _meals) m.toJson()],
         'exercise': ?_exercise?.toJson(),
         'insulin': [for (final i in _insulin) i.toJson()],
-        if (_note.text.trim().isNotEmpty) 'notes': {'text': _note.text.trim(), 'is_medical': _medical},
+        if (_note.text.trim().isNotEmpty) 'notes': {'text': _note.text.trim(), 'is_medical': _medical, 'source': _noteSource},
       };
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
+    if (_incomplete) throw ApiError('incomplete');
     final app = AppState.of(context), s = S.of(context);
     final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
     final entry = _entry();
@@ -157,29 +251,32 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
     if (leave) nav.pop();
   }
 
-  Future<void> _addMeal() async {
-    final m = await showDialog<Meal>(context: context, builder: (_) => _MealDialog(at: _at));
-    if (m != null) setState(() => _meals.add(m));
+  // Without `old` a new item is added; with it that item is corrected.
+  Future<void> _editMeal([Meal? old]) async {
+    final m = await showDialog<Meal>(context: context, builder: (_) => _MealDialog(at: _at, old: old));
+    if (m != null) setState(() => old == null ? _meals.add(m) : _meals[_meals.indexOf(old)] = m);
   }
 
-  Future<void> _addExercise() async {
-    final x = await showDialog<Exercise>(context: context, builder: (_) => _ExerciseDialog(at: _at));
+  Future<void> _editExercise([Exercise? old]) async {
+    final x = await showDialog<Exercise>(context: context, builder: (_) => _ExerciseDialog(at: _at, old: old));
     if (x != null) setState(() => _exercise = x);
   }
 
-  Future<void> _addInsulin() async {
-    final i = await showDialog<Insulin>(context: context, builder: (_) => _InsulinDialog(at: _at));
-    if (i != null) setState(() => _insulin.add(i));
+  Future<void> _editInsulin([Insulin? old]) async {
+    final i = await showDialog<Insulin>(context: context, builder: (_) => _InsulinDialog(at: _at, old: old));
+    if (i != null) setState(() => old == null ? _insulin.add(i) : _insulin[_insulin.indexOf(old)] = i);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context), titles = Theme.of(context).textTheme.titleMedium;
-    Widget item(IconData icon, String title, String detail, VoidCallback remove) => Card(
+    Widget item(IconData icon, String title, String detail, VoidCallback edit, VoidCallback remove, {bool complete = true}) => Card(
           child: ListTile(
             leading: Icon(icon),
             title: Text(title),
-            subtitle: Text(detail),
+            subtitle: Text(complete ? detail : '$detail\n${s('tap_complete')}',
+                style: complete ? null : TextStyle(color: Theme.of(context).colorScheme.error)),
+            onTap: edit,
             trailing: IconButton(icon: const Icon(Icons.close), tooltip: s('remove'), onPressed: () => setState(remove)),
           ),
         );
@@ -193,13 +290,36 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
         body: Form(
           key: _form,
           child: PageBody(children: [
+            Row(spacing: 12, children: [
+              Expanded(child: OutlinedButton.icon(onPressed: _speak, icon: const Icon(Icons.mic), label: Text(s('voice')))),
+              Expanded(child: OutlinedButton.icon(onPressed: _photograph, icon: const Icon(Icons.photo_camera), label: Text(s('photo')))),
+            ]),
+            if (_usesAi || _transcript != null)
+              Card(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    Row(spacing: 8, children: [
+                      const Icon(Icons.auto_awesome),
+                      Expanded(child: Text(s('ai_filled'), style: titles)),
+                    ]),
+                    if (_transcript != null) Text(s('you_said', {'a': _transcript!})),
+                    for (final i in _check)
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                        const Icon(Icons.error_outline, size: 20),
+                        Expanded(child: Text(s.check(i.code, i.detail))),
+                      ]),
+                  ]),
+                ),
+              ),
             if (_meter == null)
               Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
                 Expanded(
                   child: TextFormField(
                     key: const ValueKey('glucose'),
                     controller: _value,
-                    autofocus: true,
+                    autofocus: widget.start == StartWith.typing,
                     keyboardType: _decimal,
                     textDirection: TextDirection.ltr,
                     style: Theme.of(context).textTheme.headlineMedium,
@@ -253,22 +373,30 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
               item(
                   Icons.restaurant,
                   m.description,
-                  [fmtTime(context, m.at!), ?m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})].join(' · '),
+                  [fmtTime(context, m.at ?? _at), ?m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})].join(' · '),
+                  () => _editMeal(m),
                   () => _meals.remove(m)),
             if (_exercise case final x?)
               item(
                   Icons.directions_walk,
                   x.type,
-                  [fmtTime(context, x.at!), s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)].join(' · '),
-                  () => _exercise = null),
+                  [fmtTime(context, x.at ?? _at), if (x.minutes != null) s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)].join(' · '),
+                  () => _editExercise(x),
+                  () => _exercise = null,
+                  complete: x.minutes != null),
             for (final i in _insulin)
-              item(Icons.vaccines_outlined, s(i.kind),
-                  [fmtTime(context, i.at!), s('n_units', {'a': plain(i.units)})].join(' · '), () => _insulin.remove(i)),
+              item(
+                  Icons.vaccines_outlined,
+                  s(i.kind ?? 'insulin'),
+                  [fmtTime(context, i.at ?? _at), if (i.units != null) s('n_units', {'a': plain(i.units!)})].join(' · '),
+                  () => _editInsulin(i),
+                  () => _insulin.remove(i),
+                  complete: i.kind != null && i.units != null),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              ActionChip(avatar: const Icon(Icons.restaurant), label: Text(s('meal')), onPressed: _addMeal),
+              ActionChip(avatar: const Icon(Icons.restaurant), label: Text(s('meal')), onPressed: _editMeal),
               if (_exercise == null)
-                ActionChip(avatar: const Icon(Icons.directions_walk), label: Text(s('exercise')), onPressed: _addExercise),
-              ActionChip(avatar: const Icon(Icons.vaccines_outlined), label: Text(s('insulin')), onPressed: _addInsulin),
+                ActionChip(avatar: const Icon(Icons.directions_walk), label: Text(s('exercise')), onPressed: _editExercise),
+              ActionChip(avatar: const Icon(Icons.vaccines_outlined), label: Text(s('insulin')), onPressed: _editInsulin),
             ]),
             TextFormField(
               controller: _note,
@@ -285,7 +413,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
                 controlAffinity: ListTileControlAffinity.leading,
                 title: Text(s('medical_note')),
               ),
-            ActionButton(label: s('save'), onPressed: _save),
+            ActionButton(label: s(_usesAi ? 'confirm_save' : 'save'), onPressed: _save),
           ]),
         ),
       ),
@@ -295,9 +423,11 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
 
 /// Common frame of the three "add" dialogs: fields, the time it happened, Add / Cancel.
 class _AddDialog extends StatefulWidget {
-  const _AddDialog({required this.title, required this.at, required this.fields, required this.result});
+  const _AddDialog({required this.title, required this.at, required this.fields, required this.result, this.oldAt, this.edit = false});
   final String title;
-  final DateTime at;
+  final DateTime at; // time of the reading
+  final DateTime? oldAt;
+  final bool edit;
   final List<Widget> fields;
   final Object Function(DateTime at) result;
   @override
@@ -306,7 +436,7 @@ class _AddDialog extends StatefulWidget {
 
 class _AddDialogState extends State<_AddDialog> {
   final _form = GlobalKey<FormState>();
-  late DateTime _at = widget.at;
+  late DateTime _at = widget.oldAt ?? widget.at;
 
   Future<void> _pick() async {
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
@@ -341,7 +471,7 @@ class _AddDialogState extends State<_AddDialog> {
           onPressed: () {
             if (_form.currentState!.validate()) Navigator.pop(context, widget.result(_at));
           },
-          child: Text(s('add')),
+          child: Text(s(widget.edit ? 'ok' : 'add')),
         ),
       ],
     );
@@ -349,14 +479,17 @@ class _AddDialogState extends State<_AddDialog> {
 }
 
 class _MealDialog extends StatefulWidget {
-  const _MealDialog({required this.at});
+  const _MealDialog({required this.at, this.old});
   final DateTime at;
+  final Meal? old;
   @override
   State<_MealDialog> createState() => _MealDialogState();
 }
 
 class _MealDialogState extends State<_MealDialog> {
-  final _food = TextEditingController(), _portion = TextEditingController(), _carbs = TextEditingController();
+  late final _food = TextEditingController(text: widget.old?.description);
+  late final _portion = TextEditingController(text: widget.old?.portion);
+  late final _carbs = TextEditingController(text: widget.old?.carbs == null ? '' : plain(widget.old!.carbs!));
 
   @override
   void dispose() {
@@ -372,11 +505,18 @@ class _MealDialogState extends State<_MealDialog> {
     return _AddDialog(
       title: s('meal'),
       at: widget.at,
-      result: (at) => Meal(
-          description: _food.text.trim(),
-          portion: _portion.text.trim().isEmpty ? null : _portion.text.trim(),
-          carbs: parseNumber(_carbs.text),
-          at: at),
+      oldAt: widget.old?.at,
+      edit: widget.old != null,
+      result: (at) {
+        final carbs = parseNumber(_carbs.text), old = widget.old;
+        return Meal(
+            description: _food.text.trim(),
+            portion: _portion.text.trim().isEmpty ? null : _portion.text.trim(),
+            carbs: carbs,
+            foodId: carbs == old?.carbs ? old?.foodId : null, // no longer the number from the food table
+            at: at,
+            source: old?.source ?? 'text');
+      },
       fields: [
         TextFormField(
           controller: _food,
@@ -399,15 +539,17 @@ class _MealDialogState extends State<_MealDialog> {
 }
 
 class _ExerciseDialog extends StatefulWidget {
-  const _ExerciseDialog({required this.at});
+  const _ExerciseDialog({required this.at, this.old});
   final DateTime at;
+  final Exercise? old;
   @override
   State<_ExerciseDialog> createState() => _ExerciseDialogState();
 }
 
 class _ExerciseDialogState extends State<_ExerciseDialog> {
-  final _type = TextEditingController(), _minutes = TextEditingController();
-  String? _intensity;
+  late final _type = TextEditingController(text: widget.old?.type);
+  late final _minutes = TextEditingController(text: widget.old?.minutes?.toString());
+  late String? _intensity = widget.old?.intensity;
 
   @override
   void dispose() {
@@ -422,8 +564,14 @@ class _ExerciseDialogState extends State<_ExerciseDialog> {
     return _AddDialog(
       title: s('exercise'),
       at: widget.at,
+      oldAt: widget.old?.at,
+      edit: widget.old != null,
       result: (at) => Exercise(
-          type: _type.text.trim(), minutes: parseNumber(_minutes.text)!.toInt(), intensity: _intensity, at: at),
+          type: _type.text.trim(),
+          minutes: parseNumber(_minutes.text)!.toInt(),
+          intensity: _intensity,
+          at: at,
+          source: widget.old?.source ?? 'text'),
       fields: [
         TextFormField(
           controller: _type,
@@ -440,6 +588,7 @@ class _ExerciseDialogState extends State<_ExerciseDialog> {
         ),
         DropdownButtonFormField<String>(
           isExpanded: true,
+          initialValue: _intensity,
           decoration: InputDecoration(labelText: s('intensity')),
           items: [
             for (final i in ['low', 'moderate', 'high']) DropdownMenuItem(value: i, child: Text(s(i)))
@@ -453,15 +602,16 @@ class _ExerciseDialogState extends State<_ExerciseDialog> {
 
 /// Records insulin already taken. The app never suggests a dose (BR-04).
 class _InsulinDialog extends StatefulWidget {
-  const _InsulinDialog({required this.at});
+  const _InsulinDialog({required this.at, this.old});
   final DateTime at;
+  final Insulin? old;
   @override
   State<_InsulinDialog> createState() => _InsulinDialogState();
 }
 
 class _InsulinDialogState extends State<_InsulinDialog> {
-  final _units = TextEditingController();
-  String? _kind;
+  late final _units = TextEditingController(text: widget.old?.units == null ? '' : plain(widget.old!.units!));
+  late String? _kind = widget.old?.kind;
 
   @override
   void dispose() {
@@ -475,10 +625,13 @@ class _InsulinDialogState extends State<_InsulinDialog> {
     return _AddDialog(
       title: s('insulin_taken'),
       at: widget.at,
-      result: (at) => Insulin(kind: _kind!, units: parseNumber(_units.text)!, at: at),
+      oldAt: widget.old?.at,
+      edit: widget.old != null,
+      result: (at) => Insulin(kind: _kind!, units: parseNumber(_units.text)!, at: at, source: widget.old?.source ?? 'text'),
       fields: [
         DropdownButtonFormField<String>(
           isExpanded: true,
+          initialValue: _kind,
           decoration: InputDecoration(labelText: s('kind')),
           items: [
             for (final k in ['rapid', 'basal']) DropdownMenuItem(value: k, child: Text(s(k)))

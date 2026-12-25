@@ -4,14 +4,18 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart' show MediaType;
 
 import 'models.dart';
 
 /// `code` is translated by `S.error`; `network` = the server could not be reached.
 class ApiError implements Exception {
-  ApiError(this.code, [this.status = 0]);
+  ApiError(this.code, [this.status = 0, this.transcript]);
   final String code;
   final int status;
+
+  /// Voice failed after the speech was understood: the text is kept for the patient (FR-09).
+  final String? transcript;
   @override
   String toString() => 'ApiError($status, $code)';
 }
@@ -29,6 +33,14 @@ class SecureStore implements Store {
   @override
   Future<void> write(String key, String? value) =>
       value == null ? _s.delete(key: key) : _s.write(key: key, value: value);
+}
+
+/// A recording or photo to send.
+class Upload {
+  const Upload(this.field, this.name, this.type, this.bytes, [this.fields = const {}]);
+  final String field, name, type;
+  final Uint8List bytes;
+  final Map<String, String> fields;
 }
 
 class Api {
@@ -74,7 +86,7 @@ class Api {
 
   Future<Map<String, dynamic>> _auth(String path, Map<String, dynamic> body) async {
     final r = await _send('POST', Uri.parse('$authUrl/auth/v1/$path'), {'apikey': anonKey}, body);
-    final j = _json(r);
+    final j = _map(r);
     if (r.statusCode >= 400) throw ApiError('${j['error_code'] ?? j['error'] ?? 'unknown'}', r.statusCode);
     return j;
   }
@@ -107,11 +119,20 @@ class Api {
       connecting.value = ++_slow > 0;
     });
     try {
-      final request = http.Request(method, uri)..headers.addAll(headers);
-      if (body != null) {
-        request.headers['Content-Type'] = 'application/json';
-        request.body = jsonEncode(body);
+      final http.BaseRequest request;
+      if (body is Upload) {
+        request = http.MultipartRequest(method, uri)
+          ..fields.addAll(body.fields)
+          ..files.add(http.MultipartFile.fromBytes(body.field, body.bytes,
+              filename: body.name, contentType: MediaType.parse(body.type)));
+      } else {
+        final r = request = http.Request(method, uri);
+        if (body != null) {
+          r.headers['Content-Type'] = 'application/json';
+          r.body = jsonEncode(body);
+        }
       }
+      request.headers.addAll(headers);
       return await http.Response.fromStream(await _client.send(request)).timeout(const Duration(seconds: 95));
     } on TimeoutException {
       throw ApiError('network');
@@ -123,15 +144,21 @@ class Api {
     }
   }
 
-  static Map<String, dynamic> _json(http.Response r) {
+  static dynamic _json(http.Response r) {
     try {
-      return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+      return jsonDecode(utf8.decode(r.bodyBytes));
     } catch (_) {
-      return {}; // for example an HTML error page from the host
+      return null; // for example an HTML error page from the host
     }
   }
 
-  Future<Map<String, dynamic>> _call(String method, String path, [Object? body]) async {
+  static Map<String, dynamic> _map(http.Response r) => switch (_json(r)) { final Map<String, dynamic> m => m, _ => {} };
+
+  Future<Map<String, dynamic>> _call(String method, String path, [Object? body]) async => _map(await _request(method, path, body));
+
+  Future<List<dynamic>> _list(String path) async => _json(await _request('GET', path)) as List;
+
+  Future<http.Response> _request(String method, String path, [Object? body]) async {
     if (!signedIn) throw ApiError('signed_out', 401);
     if (_access == null || DateTime.now().isAfter(_expires.subtract(const Duration(minutes: 1)))) await _renew();
     final uri = Uri.parse('$apiUrl/api/v1$path');
@@ -140,30 +167,48 @@ class Api {
       await _renew();
       r = await _send(method, uri, {'Authorization': 'Bearer $_access'}, body);
     }
-    final j = _json(r);
-    if (r.statusCode >= 400) throw ApiError('${(j['error'] as Map?)?['code'] ?? 'unknown'}', r.statusCode);
-    return j;
+    if (r.statusCode >= 400) {
+      final e = _map(r)['error'] as Map?;
+      throw ApiError('${e?['code'] ?? 'unknown'}', r.statusCode, e?['transcript'] as String?);
+    }
+    return r;
   }
 
   // ---------------- the API
   /// Null = signed up, but no profile yet.
-  Future<({String name, String role})?> me() async {
+  Future<({String name, String role, bool aiConsent})?> me() async {
     try {
       final j = await _call('GET', '/me');
-      return (name: j['name'] as String, role: j['role'] as String);
+      return (name: j['name'] as String, role: j['role'] as String, aiConsent: j['ai_consent'] == true);
     } on ApiError catch (e) {
       if (e.code == 'no_profile') return null;
       rethrow;
     }
   }
 
-  Future<void> createProfile(String name, String language, String consentVersion) => _call('POST', '/me/profile', {
-        'role': 'patient',
+  /// Specialty and workplace are for physicians (FR-AUTH-004).
+  Future<void> createProfile(String name, String language, String consentVersion, {String? specialty, String? workplace}) =>
+      _call('POST', '/me/profile', {
+        'role': specialty == null ? 'patient' : 'physician',
         'full_name': name,
         'language': language,
         'accept_processing': true,
         'consent_text_version': consentVersion,
+        'specialty': ?specialty,
+        'workplace': ?workplace,
       });
+
+  // ---------------- AI-assisted entry: drafts only, nothing is saved (FR-06, FR-09)
+  Future<void> setAiConsent(bool agree, String consentVersion) => agree
+      ? _call('POST', '/consents', {'type': 'cross_border', 'text_version': consentVersion})
+      : _call('DELETE', '/consents/cross_border');
+
+  Future<Map<String, dynamic>> readVoice(Uint8List wav) =>
+      _call('POST', '/ai/voice', Upload('audio', 'note.wav', 'audio/wav', wav));
+
+  /// Without [takenAt] the server uses the time stored in the photo.
+  Future<Map<String, dynamic>> readMeterPhoto(Uint8List image, DateTime? takenAt) => _call('POST', '/ai/meter-photo',
+      Upload('image', 'meter.jpg', 'image/jpeg', image, {if (takenAt != null) 'taken_at': isoUtc(takenAt)}));
 
   Future<CarePlan?> carePlan() async {
     final j = await _call('GET', '/me/care-plan');
@@ -186,4 +231,47 @@ class Api {
       for (final h in j['hours']) [for (final e in h['entries']) Reading.fromJson(e)]
     ];
   }
+
+  // ---------------- physician dashboard
+  Future<List<DoctorPatient>> patients() async => [for (final j in await _list('/physician/patients')) DoctorPatient.fromJson(j)];
+
+  /// The new plan with the one-time code for the patient (FR-02).
+  Future<DoctorPatient> addPatient(Map<String, dynamic> plan) async =>
+      DoctorPatient.fromJson(await _call('POST', '/physician/patients', plan));
+
+  Future<void> changePlan(String linkId, Map<String, dynamic> changes) => _call('PATCH', '/links/$linkId', changes);
+
+  Future<Limits?> limits(String patient) async {
+    final j = (await _call('GET', '/patients/$patient/thresholds'))['thresholds'];
+    return j == null ? null : Limits.fromJson(j);
+  }
+
+  Future<void> saveLimits(String patient, Map<String, dynamic> limits) => _call('PUT', '/patients/$patient/thresholds', limits);
+
+  Future<({List<Reading> readings, int waiting, DateTime? next})> patientReadings(String patient, int days) async {
+    final j = await _call('GET', '/patients/$patient/readings?days=$days');
+    return (
+      readings: [for (final r in j['readings']) Reading.fromJson(r)],
+      waiting: j['waiting_for_next_delivery'] as int,
+      next: j['next_delivery'] == null ? null : DateTime.parse(j['next_delivery']).toLocal(),
+    );
+  }
+
+  /// Null = not enough data yet (FR-15).
+  Future<Set<String>?> unusual(String patient) async {
+    final j = await _call('GET', '/patients/$patient/unusual');
+    return j['status'] == 'ready' ? {...(j['reading_ids'] as List).cast<String>()} : null;
+  }
+
+  Future<void> markReviewed(String patient, String reading) => _call('POST', '/patients/$patient/readings/$reading/review');
+
+  Future<List<Rule>> rules(String patient) async =>
+      [for (final j in await _list('/patients/$patient/instruction-rules')) Rule.fromJson(j)];
+  Future<void> addRule(String patient, Map<String, dynamic> rule) => _call('POST', '/patients/$patient/instruction-rules', rule);
+  Future<void> setRuleActive(String patient, String rule, bool active) =>
+      _call('PATCH', '/patients/$patient/instruction-rules/$rule', {'active': active});
+  Future<void> deleteRule(String patient, String rule) => _call('DELETE', '/patients/$patient/instruction-rules/$rule');
+
+  Future<Report> report(String patient, DateTime from, DateTime to, String language) async => Report.fromJson(
+      await _call('POST', '/patients/$patient/reports', {'from': isoDay(from), 'to': isoDay(to), 'language': language}));
 }

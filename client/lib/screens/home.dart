@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../models.dart';
 import '../strings.dart';
 import '../widgets.dart';
+import 'ai_entry.dart';
 import 'join.dart';
 import 'reading_form.dart';
 import 'timeline.dart';
@@ -60,6 +61,19 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) await _load();
   }
 
+  /// Consent can be withdrawn at any time and applies at once (FR-PRV-001).
+  Future<void> _aiConsent(bool on) async {
+    if (on) {
+      await agreeToAi(context);
+      return;
+    }
+    try {
+      await AppState.of(context).setAiConsent(false);
+    } on ApiError catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
   void _retry() {
     setState(() => _error = null);
     _load();
@@ -97,6 +111,20 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.add),
                     label: Text(s('new_reading')),
                   ),
+                  Row(spacing: 12, children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                          onPressed: () => _open(const ReadingFormScreen(start: StartWith.voice)),
+                          icon: const Icon(Icons.mic),
+                          label: Text(s('voice'))),
+                    ),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                          onPressed: () => _open(const ReadingFormScreen(start: StartWith.photo)),
+                          icon: const Icon(Icons.photo_camera),
+                          label: Text(s('photo'))),
+                    ),
+                  ]),
                   OutlinedButton.icon(
                     onPressed: () => _open(const TimelineScreen()),
                     icon: const Icon(Icons.view_timeline_outlined),
@@ -115,6 +143,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ]),
                     ),
+                  ),
+                  SwitchListTile(
+                    value: app.aiConsent,
+                    onChanged: _aiConsent,
+                    title: Text(s('ai_switch')),
+                    subtitle: Text(s('ai_switch_help')),
                   ),
                 ]),
     );

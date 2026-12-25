@@ -1,12 +1,14 @@
 import 'package:flutter/widgets.dart';
 
 import 'api.dart';
+import 'config.dart';
+import 'devices.dart';
 
 enum Stage { loading, offline, signedOut, needsProfile, physician, ready }
 
 /// Who is signed in, which screen comes first, and the chosen language and unit.
 class AppState extends ChangeNotifier {
-  AppState(this.api) {
+  AppState(this.api, {this.devices = const Devices()}) {
     api.onSignedOut = () {
       name = '';
       _go(Stage.signedOut);
@@ -14,6 +16,10 @@ class AppState extends ChangeNotifier {
   }
 
   final Api api;
+  final Devices devices;
+
+  /// The patient agreed that voice notes, photos and report data go to AI services abroad (SRS 8.3).
+  bool aiConsent = false;
   Stage stage = Stage.loading;
   String name = '';
   Locale locale = const Locale('ar');
@@ -38,10 +44,17 @@ class AppState extends ChangeNotifier {
       final me = await api.me();
       if (me == null) return _go(Stage.needsProfile);
       name = me.name;
+      aiConsent = me.aiConsent;
       _go(me.role == 'patient' ? Stage.ready : Stage.physician);
     } on ApiError catch (e) {
       if (e.code != 'signed_out') _go(Stage.offline);
     }
+  }
+
+  Future<void> setAiConsent(bool agree) async {
+    await api.setAiConsent(agree, Config.consentVersion);
+    aiConsent = agree;
+    notifyListeners();
   }
 
   void toggleLanguage() {

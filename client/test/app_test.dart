@@ -77,10 +77,10 @@ void main() {
     expect(find.text('Wrong email or password.'), findsOneWidget);
   });
 
-  testWidgets('a physician account cannot use the patient app (FR-01)', (t) async {
+  testWidgets('a physician sees the dashboard, not the patient app (FR-01)', (t) async {
     server.role = 'physician';
     await open(t);
-    expect(find.textContaining('This app is for patients'), findsOneWidget);
+    expect(find.text('Patients'), findsOneWidget);
     expect(find.text('New reading'), findsNothing);
   });
 
@@ -139,7 +139,7 @@ void main() {
     expect(e['meals'].single, containsPair('carbs_g', 75.5));
     expect(e['exercise'], containsPair('duration_min', 30));
     expect(e['insulin'].single, containsPair('units', 4.5));
-    expect(e['notes'], {'text': 'Felt tired', 'is_medical': false});
+    expect(e['notes'], {'text': 'Felt tired', 'is_medical': false, 'source': 'text'});
     expect(e['measured_at'], endsWith('Z'));
     expect(find.text('Reading saved'), findsOneWidget);
   });

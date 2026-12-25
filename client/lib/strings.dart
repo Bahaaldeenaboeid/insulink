@@ -27,10 +27,17 @@ const texts = <String, List<String>>{
     'أرسلنا رابط تأكيد إلى بريدك الإلكتروني. افتحه ثم سجّل الدخول.',
     'We sent a confirmation link to your email. Open it, then sign in.'
   ],
-  'patients_only': [
-    'هذا التطبيق للمرضى. لوحة الطبيب ستكون على الويب.',
-    'This app is for patients. The physician dashboard will be on the web.'
+  'i_patient': ['أنا مريض', 'I am a patient'],
+  'i_physician': ['أنا طبيب', 'I am a physician'],
+  'specialty': ['التخصص', 'Specialty'],
+  'workplace': ['مكان العمل', 'Workplace'],
+  'consent_text_physician': [
+    'يحفظ إنسولينك اسمك وتخصصك ومكان عملك، ويعرضها للمرضى الذين تعطيهم رمزًا. '
+        'إنسولينك يعرض ما يسجله المرضى ولا يشخّص ولا يوصي بعلاج أو بجرعات؛ القرار الطبي لك وحدك.',
+    'Insulink stores your name, specialty and workplace, and shows them to patients you give a code to. '
+        'Insulink shows what patients record. It does not diagnose or recommend treatment or doses; medical decisions are yours alone.'
   ],
+  'consent_agree_physician': ['أوافق على معالجة بياناتي', 'I agree to the processing of my data'],
   'your_profile': ['ملفك الشخصي', 'Your profile'],
   'full_name': ['الاسم الكامل', 'Full name'],
   'consent_title': ['الموافقة على معالجة البيانات', 'Consent to data processing'],
@@ -133,6 +140,61 @@ const texts = <String, List<String>>{
   'leave': ['الخروج دون حفظ؟', 'Leave without saving?'],
   'leave_yes': ['خروج', 'Leave'],
 
+  // voice and photo entry (AI)
+  'voice': ['تحدّث', 'Speak'],
+  'photo': ['صورة الجهاز', 'Meter photo'],
+  'ai_title': ['الصوت والصورة بالذكاء الاصطناعي', 'Voice and photo with AI'],
+  'ai_text': [
+    'لملء القراءة عنك، يُرسل تسجيلك إلى Groq، ويُرسل نص ما قلته وصورة الجهاز إلى Google Gemini. '
+        'وعندما يفتح طبيبك تقريرًا، تُرسل أرقام قراءاتك ووجباتك وإنسولينك إلى Gemini لكتابة ملخص. '
+        'لا نرسل اسمك أو بريدك. تعمل هذه الخدمات خارج فلسطين، وقد تستخدم Google ما يصلها عبر الخطة المجانية لتحسين منتجاتها.\n\n'
+        'هذه نسخة تجريبية: استخدم بيانات غير حقيقية فقط. يمكنك إيقاف ذلك في أي وقت من الصفحة الرئيسية، والكتابة متاحة دائمًا.',
+    'To fill in a reading for you, your recording is sent to Groq, and the text of what you said and the photo of your meter are sent to Google Gemini. '
+        'When your physician opens a report, the numbers of your readings, meals and insulin are sent to Gemini to write a summary. '
+        'We do not send your name or email. These services run outside Palestine, and Google may use what it receives on the free plan to improve its products.\n\n'
+        'This is a test version: use invented data only. You can turn this off at any time on the home page, and typing always works.'
+  ],
+  'ai_agree': ['أوافق', 'I agree'],
+  'ai_no': ['لا، سأكتب بنفسي', 'No, I will type'],
+  'ai_switch': ['استخدام الذكاء الاصطناعي', 'Use AI services'],
+  'ai_switch_help': ['للصوت وصورة الجهاز وملخص تقرير الطبيب', "For voice, meter photos and your physician's report summary"],
+  'voice_help': [
+    'قل قيمة السكر ومتى قستها، وما أكلته، والإنسولين الذي أخذته، والرياضة.',
+    'Say your glucose value and when you measured it, what you ate, the insulin you took and any exercise.'
+  ],
+  'recording': ['جارٍ التسجيل', 'Recording'],
+  'mic_wait': ['اسمح باستخدام الميكروفون…', 'Please allow the microphone…'],
+  'done': ['انتهيت', 'Done'],
+  'understanding': ['جارٍ ملء الخانات…', 'Filling in the fields…'],
+  'record_again': ['التسجيل من جديد', 'Record again'],
+  'type_instead': ['سأكتب بنفسي', 'Type instead'],
+  'photo_help': ['صوّر شاشة الجهاز عن قرب وبوضوح، دون أشخاص أو أسماء.', 'Take a close, clear photo of the meter screen, without people or names.'],
+  'take_photo': ['التقاط صورة', 'Take a photo'],
+  'choose_photo': ['اختيار صورة', 'Choose a photo'],
+  'reading_photo': ['جارٍ قراءة الجهاز…', 'Reading the meter…'],
+  'ai_filled': ['ملأها الذكاء الاصطناعي. راجعها وصحّحها قبل الحفظ.', 'Filled in by AI. Check and correct it before saving.'],
+  'you_said': ['ما سمعناه: “{a}”', 'What we heard: “{a}”'],
+  'confirm_save': ['تأكيد وحفظ', 'Confirm and save'],
+  'tap_complete': ['اضغط لإكمال المعلومات الناقصة', 'Tap to complete the missing details'],
+
+  // what to check in a draft, by the code the server sends
+  'i_missing_value': ['أدخل قيمة السكر.', 'Enter the glucose value.'],
+  'i_check_unit': ['هل القيمة بوحدة mg/dL أم mmol/L؟', 'Is this value in mg/dL or mmol/L?'],
+  'i_typing_error': ['قيمة السكر هذه غير ممكنة.', 'This glucose value is not possible.'],
+  'i_confirm_extreme': ['هذه القيمة غير معتادة. تأكد من الجهاز.', 'This value is unusual. Check your meter.'],
+  'i_time_in_future': ['وقت القراءة في المستقبل.', 'The reading time is in the future.'],
+  'i_time_too_old': ['القراءة أقدم من 30 يومًا.', 'The reading is older than 30 days.'],
+  'i_meter_clock': ['تاريخ الجهاز غير صحيح، فاستُخدم وقت الصورة.', "The meter's date looks wrong, so the time of the photo is used."],
+  'i_out_of_range': ['أحد الأرقام غير ممكن وتُرك فارغًا.', 'One number was not possible and was left empty.'],
+  'i_missing_carbs': ['أضف الكربوهيدرات للوجبة إن كنت تعرفها.', 'Add the carbohydrates of the meal if you know them.'],
+  'i_missing_duration': ['كم دقيقة استمرت الرياضة؟', 'How many minutes did you exercise?'],
+  'i_missing_units': ['أدخل وحدات الإنسولين التي أخذتها.', 'Enter the insulin units you took.'],
+  'i_missing_kind': ['هل كان الإنسولين سريعًا أم قاعديًا؟', 'Was it rapid or basal insulin?'],
+  'i_time_now': ['لم تذكر الوقت، فاستُخدم الوقت الحالي.', 'You did not say when, so the time now is used.'],
+  'i_time_photo': ['لم يظهر الوقت على الجهاز، فاستُخدم وقت الصورة.', 'The meter showed no time, so the time of the photo is used.'],
+  'i_kept_value': ['قلت {a}، لكن بقيت القيمة الموجودة في النموذج.', 'You said {a}, but the value already in the form was kept.'],
+  'i_other': ['راجع الخانات من فضلك.', 'Please check the fields.'],
+
   // status, always shown as icon + text
   's_very_low': ['منخفض جدًا', 'Very low'],
   's_low': ['منخفض', 'Low'],
@@ -151,8 +213,123 @@ const texts = <String, List<String>>{
   'src_voice': ['صوت', 'Voice'],
   'src_photo': ['صورة', 'Photo'],
 
+  // physician dashboard
+  'patients': ['المرضى', 'Patients'],
+  'add_patient': ['إضافة مريض', 'Add a patient'],
+  'no_patients': ['لا يوجد مرضى بعد. أضف مريضًا وأعطه الرمز.', 'No patients yet. Add a patient and give them the code.'],
+  'refresh': ['تحديث', 'Refresh'],
+  'at_critical': ['حالة حرجة', 'Critical'],
+  'at_needs_review': ['بحاجة إلى مراجعة', 'Needs review'],
+  'at_stable': ['لا شيء للمراجعة', 'Nothing to review'],
+  'at_limits_not_set': ['لم تُحدد الحدود', 'Limits not set'],
+  'st_pending': ['بانتظار استخدام الرمز', 'Waiting for the code to be used'],
+  'st_ended': ['انتهت المتابعة', 'Care ended'],
+  'to_review': ['{a} للمراجعة', '{a} to review'],
+  'last_entry': ['آخر إدخال: {a}', 'Last entry: {a}'],
+  'no_entries': ['لم تصل بيانات بعد', 'No data received yet'],
+  'ends_soon': ['تنتهي المتابعة في {a}', 'Care ends on {a}'],
+  'patient_name': ['اسم المريض', 'Patient name'],
+  'code_title': ['رمز المريض', 'Code for the patient'],
+  'code_help': ['أعطِ هذا الرمز للمريض. يعمل مرة واحدة خلال 7 أيام، ولن يظهر مرة أخرى.', 'Give this code to the patient. It works once, within 7 days, and is not shown again.'],
+  'end_date': ['تاريخ الانتهاء', 'End date'],
+  'change': ['تغيير', 'Change'],
+  'clear': ['مسح', 'Clear'],
+  'when_sent': ['متى تصلك بيانات المريض؟', "When do you receive the patient's data?"],
+  'realtime': ['فورًا', 'Immediately'],
+  'daily': ['يوميًا', 'Every day'],
+  'weekdays': ['أيام محددة', 'Chosen days'],
+  'weekly': ['أسبوعيًا', 'Once a week'],
+  'at_time': ['الساعة {a}', 'At {a}'],
+  'pick_day': ['اختر يومًا', 'Choose a day'],
+  'critical_switch': ['استلام القراءات الحرجة فورًا', 'Receive critical readings immediately'],
+  'price_optional': ['سعر المتابعة (اختياري)', 'Follow-up price (optional)'],
+  'currency': ['العملة', 'Currency'],
+  'per': ['الفترة', 'Per'],
+  'p_per_month': ['شهريًا', 'Month'],
+  'p_per_week': ['أسبوعيًا', 'Week'],
+  'p_per_care_period': ['كامل المدة', 'Whole care period'],
+  'price_note': ['السعر الجديد يحتاج إلى موافقة المريض.', 'A new price needs the patient’s approval.'],
+  'end_care': ['إنهاء المتابعة', 'End care'],
+  'end_care_sure': ['إنهاء متابعة {a}؟ لن تصلك بيانات جديدة. لا يمكن التراجع.', 'End care for {a}? You will receive no new data. This cannot be undone.'],
+  'days': ['{a} يومًا', '{a} days'],
+  'waiting': ['{a} إدخالات تنتظر الإرسال التالي ({b})', '{a} entries wait for the next delivery ({b})'],
+  'in_limits': ['ضمن الحدود', 'Within limits'],
+  'below_limits': ['تحت الحد', 'Below'],
+  'above_limits': ['فوق الحد', 'Above'],
+  'of_readings': ['من {a} قراءة', 'of {a} readings'],
+  'no_limits': ['حدّد حدود هذا المريض لتعمل التنبيهات.', "Set this patient's limits so that alerts work."],
+  'chart_time': ['القراءات (mg/dL)', 'Readings (mg/dL)'],
+  'chart_hour': ['القراءات حسب ساعة اليوم (mg/dL)', 'Readings by hour of the day (mg/dL)'],
+  'lg_reading': ['قراءة', 'Reading'],
+  'lg_outside': ['خارج الحدود', 'Outside the limits'],
+  'lg_meal': ['وجبة', 'Meal'],
+  'no_readings': ['لا توجد قراءات في هذه الفترة', 'No readings in this period'],
+  'review': ['تمت المراجعة', 'Mark reviewed'],
+  'reviewed': ['روجعت', 'Reviewed'],
+  'unusual': ['غير معتادة لهذا المريض', 'Unusual for this patient'],
+  'unusual_on': [
+    '“غير معتادة”: قراءة تختلف عن سجل المريض نفسه، وليست تشخيصًا.',
+    "“Unusual” means different from this patient's own history. It is not a diagnosis."
+  ],
+  'unusual_off': [
+    'كشف القراءات غير المعتادة يبدأ بعد 30 قراءة خلال 14 يومًا على الأقل.',
+    'Detection of unusual readings starts after 30 readings over at least 14 days.'
+  ],
+  'limits': ['الحدود', 'Limits'],
+  'limits_help': [
+    'بوحدة mg/dL. لا يقترح إنسولينك أي قيم: القرار لك. تُطبَّق على القراءات الجديدة.',
+    'In mg/dL. Insulink suggests no values: they are your decision. They apply to new readings.'
+  ],
+  'l_critical_low': ['منخفض حرج: أقل من', 'Critically low: below'],
+  'l_low': ['منخفض: أقل من', 'Low: below'],
+  'l_high': ['مرتفع: أعلى من', 'High: above'],
+  'l_critical_high': ['مرتفع حرج: أعلى من', 'Critically high: above'],
+  'l_post_meal': ['بعد الأكل: أعلى من (اختياري)', 'After a meal: above (optional)'],
+  'limits_order': ['يجب أن تتصاعد الحدود من المنخفض الحرج إلى المرتفع الحرج', 'Limits must rise from critically low to critically high'],
+  'rules': ['تعليمات للمريض', 'Instructions'],
+  'rules_help': [
+    'تظهر رسالتك للمريض كما كتبتها عندما تطابق قراءته الشرط.',
+    "The patient sees your message exactly as you wrote it when a reading matches."
+  ],
+  'no_rules': ['لا توجد تعليمات بعد', 'No instructions yet'],
+  'above': ['أعلى من', 'Above'],
+  'below': ['أقل من', 'Below'],
+  'any_time': ['أي وقت', 'Any time'],
+  'message': ['رسالتك', 'Your message'],
+  'delete': ['حذف', 'Delete'],
+  'report': ['تقرير القراءات غير الطبيعية', 'Report of abnormal readings'],
+  'period': ['الفترة: {a} – {b}', 'Period: {a} – {b}'],
+  'print': ['طباعة أو حفظ PDF', 'Print or save as PDF'],
+  'summary': ['ملخص', 'Summary'],
+  'summary_ai': ['كتبه الذكاء الاصطناعي من الجدول أدناه. تحقق من الجدول قبل أي قرار.', 'Written by AI from the table below. Check the table before any decision.'],
+  'sum_unavailable': ['الملخص غير متاح الآن. الجدول أدناه كامل.', 'Summary not available now. The table below is complete.'],
+  'sum_no_consent': ['لا يوجد ملخص: لم يوافق المريض على خدمات الذكاء الاصطناعي.', 'No summary: the patient has not agreed to AI services.'],
+  'none_abnormal': ['لا توجد قراءات غير طبيعية في هذه الفترة', 'No abnormal readings in this period'],
+  'report_counts': ['{a} قراءات غير طبيعية من {b}: {c} منخفضة، {d} مرتفعة', '{a} abnormal of {b} readings: {c} low, {d} high'],
+  'before': ['ما سُجّل قبلها', 'Recorded before it'],
+  'reasons': ['أسباب محتملة', 'Possible reasons'],
+  'r_exercise': ['رياضة قبلها', 'Exercise before it'],
+  'r_meal_without_rapid': ['وجبة فيها كربوهيدرات ولم يُسجل إنسولين سريع', 'Meal with carbohydrates and no rapid insulin recorded'],
+  'r_illness_or_stress': ['ملاحظة عن مرض أو توتر', 'Note about illness or stress'],
+  'nothing_before': ['لا شيء مسجل', 'Nothing recorded'],
+
   // errors, by the code the server sends
   'e_network': ['تعذر الاتصال بالخادم. تحقق من الإنترنت.', 'The server could not be reached. Check your connection.'],
+  'e_incomplete': ['أكمل المعلومات الناقصة أو احذفها.', 'Complete the missing details or remove them.'],
+  'e_no_microphone': ['لا يمكن استخدام الميكروفون. اسمح به في الإعدادات.', 'The microphone cannot be used. Allow it in the settings.'],
+  'e_no_camera': ['تعذر فتح الكاميرا أو الصورة.', 'The camera or photo could not be opened.'],
+  'e_no_speech': ['لم نسمع كلامًا. حاول من جديد.', 'No speech was heard. Please try again.'],
+  'e_voice_unavailable': ['الصوت غير متاح الآن. اكتب القراءة من فضلك.', 'Voice is not available now. Please type the reading.'],
+  'e_photo_unavailable': ['قراءة الصورة غير متاحة الآن. اكتب القراءة أو تحدّث.', 'Photo reading is not available now. Please type or speak.'],
+  'e_no_value': ['تعذرت قراءة القيمة. صوّر من جديد أو اكتبها.', 'The value could not be read. Take the photo again or type it.'],
+  'e_image_unreadable': ['استخدم صورة JPEG أو PNG واضحة.', 'Use a clear JPEG or PNG photo.'],
+  'e_audio_unreadable': ['تعذرت قراءة التسجيل. سجّل من جديد.', 'The recording could not be read. Please record again.'],
+  'e_audio_too_long': ['التسجيل أطول من 60 ثانية.', 'The recording is longer than 60 seconds.'],
+  'e_file_too_large': ['الملف أكبر من 5 ميغابايت.', 'The file is larger than 5 MB.'],
+  'e_ai_consent_required': ['وافق أولًا على استخدام الذكاء الاصطناعي.', 'Agree to the use of AI services first.'],
+  'e_not_your_patient': ['هذا المريض ليس تحت متابعتك الآن.', 'This patient is not under your active care.'],
+  'e_end_in_past': ['تاريخ الانتهاء في الماضي.', 'The end date is in the past.'],
+  'e_ended': ['انتهت هذه المتابعة.', 'This care plan has ended.'],
   'e_unknown': ['حدث خطأ. حاول مرة أخرى.', 'Something went wrong. Please try again.'],
   'e_signed_out': ['انتهت الجلسة. سجّل الدخول من جديد.', 'Your session has ended. Please sign in again.'],
   'e_invalid_credentials': ['البريد الإلكتروني أو كلمة المرور غير صحيحة.', 'Wrong email or password.'],
@@ -178,6 +355,9 @@ class S {
     values.forEach((k, v) => text = text.replaceAll('{$k}', v));
     return text;
   }
+
+  /// What to check in a draft.
+  String check(String code, [String detail = '']) => this(texts.containsKey('i_$code') ? 'i_$code' : 'i_other', {'a': detail});
 
   /// The server's code decides the text, so errors are in the patient's language too.
   String error(String code) => this(texts.containsKey('e_$code') ? 'e_$code' : 'e_unknown');

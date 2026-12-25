@@ -5,6 +5,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'config.dart';
 import 'screens/account.dart';
+import 'screens/doctor/patients.dart';
 import 'screens/home.dart';
 import 'strings.dart';
 import 'widgets.dart';
@@ -52,7 +53,7 @@ class _App extends StatelessWidget {
         Stage.offline => Scaffold(body: Failed(code: 'network', onRetry: app.refresh)),
         Stage.signedOut => const SignInScreen(),
         Stage.needsProfile => const ProfileScreen(),
-        Stage.physician => const PhysicianScreen(),
+        Stage.physician => const PatientsScreen(),
         Stage.ready => const HomeScreen(),
       },
     );

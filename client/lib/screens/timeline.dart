@@ -192,7 +192,7 @@ class _Entry extends StatelessWidget {
                   [x.type, s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)]),
           if (show(EntryFilter.insulin))
             for (final i in r.insulin)
-              line(EntryFilter.insulin, i.at, [s(i.kind), s('n_units', {'a': plain(i.units)})]),
+              line(EntryFilter.insulin, i.at, [s(i.kind!), s('n_units', {'a': plain(i.units!)})]),
           if (show(EntryFilter.notes) && r.note != null) line(EntryFilter.notes, null, [r.note]),
         ]),
       ),
