@@ -21,8 +21,11 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Physician instruction rules → pop-up for the patient | FR-13 | `/api/v1/patients/{id}/instruction-rules` |
 | Data delivered on the physician's schedule; critical alerts at once | FR-03, BR-09 | `GET /api/v1/patients/{id}/readings` |
 | Audit log | FR-23 | every change |
+| Plan preview before joining | FR-03 | `POST /api/v1/links/preview` |
+| **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading with meals, exercise, insulin and notes, instruction pop-up, timeline | FR-01, FR-03, FR-05, FR-07, FR-08, FR-10, FR-11, FR-13, FR-24 | `client/` |
 
-Not built yet: the Palestinian food table contents (FR-07), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion, the Flutter app and the doctor dashboard.
+Not built yet: the Palestinian food table contents (FR-07), pattern detection and reports (FR-14 – FR-18), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export/deletion and the doctor dashboard.
+In the app: voice and meter-photo screens, food search, offline entries, notifications.
 
 ## Run the backend on your computer
 
@@ -47,6 +50,27 @@ Open http://127.0.0.1:8000/docs to try every endpoint. Without `DATABASE_URL` th
 
 To use real keys locally, copy `.env.example` to `.env` (Git ignores it), fill it in, and add `--env-file .env` to the `uvicorn` command.
 
+## Run the patient app on your computer
+
+No Supabase account is needed: `dev_server.py` runs the real API with a stand-in for sign-in and a demo physician.
+It keeps everything in memory, so use invented data. In one terminal:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe dev_server.py
+```
+
+It prints a code for joining the demo physician. In a second terminal:
+
+```powershell
+cd client
+flutter run -d edge
+```
+
+Use `flutter run` with an Android emulator open for the phone version. With real servers, add
+`--dart-define=API_URL=https://… --dart-define=SUPABASE_URL=https://… --dart-define=SUPABASE_ANON_KEY=…`
+(only the public anon key, never the service-role key).
+
 ## Voice and meter photo (AI services)
 
 1. Get free keys: [Groq](https://console.groq.com/keys) (speech to text) and [Gemini](https://aistudio.google.com/apikey) (fills the fields).
@@ -67,6 +91,8 @@ cd backend
 pytest -q                                  # in-memory store
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/insulink_test pytest -q   # also on PostgreSQL (empty test database!)
 ```
+
+Patient app (in `client/`): `flutter analyze` and `flutter test`.
 
 Row-level security tests (plain PostgreSQL):
 

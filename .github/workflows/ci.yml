@@ -29,6 +29,20 @@ jobs:
           psql -h localhost -U postgres -c "create database rls_test"
           psql -h localhost -U postgres -d rls_test -v ON_ERROR_STOP=1 -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql
           psql -h localhost -U postgres -d rls_test -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
+  patient-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.1"
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
   windows-setup:
     # Proves that the setup script works on a real Windows machine.
     runs-on: windows-latest
