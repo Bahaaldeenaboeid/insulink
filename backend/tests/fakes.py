@@ -32,6 +32,13 @@ class FakeAI:
         a = self.answers.pop(0)
         return a if isinstance(a, str) else json.dumps(a)
 
+    async def summarize(self, prompt, text, schema):
+        self.calls.append(("summary", prompt, text))
+        if self.error:
+            raise self.error
+        a = self.answers.pop(0)
+        return a if isinstance(a, str) else json.dumps(a)
+
     @property
     def extracts(self):
         return [c for c in self.calls if c[0] == "extract"]

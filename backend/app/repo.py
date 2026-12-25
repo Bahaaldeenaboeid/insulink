@@ -84,9 +84,25 @@ class StoredReading:
     is_critical: bool
 
 
+@dataclass
+class EntryInfo:
+    created_at: datetime
+    measured_at: datetime
+    is_critical: bool
+    open_alerts: int
+
+
+@dataclass
+class Overview:
+    """What the patient list needs to know about one patient (FR-16)."""
+    has_limits: bool = False
+    entries: list[EntryInfo] = field(default_factory=list)
+
+
 class Repo(Protocol):
     def get_user(self, user_id: UUID) -> Optional[User]: ...
-    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str) -> User: ...
+    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str,
+                       specialty: Optional[str] = None, workplace: Optional[str] = None) -> User: ...
     def create_care_plan(self, physician_id: UUID, plan: CarePlanIn) -> tuple[Link, Code]: ...
     def get_link(self, link_id: UUID) -> Optional[Link]: ...
     def links_of_physician(self, physician_id: UUID) -> list[Link]: ...
@@ -95,6 +111,8 @@ class Repo(Protocol):
     def get_code(self, code: str) -> Optional[Code]: ...
     def use_code(self, code: Code, patient_id: UUID) -> None: ...
     def add_consent(self, user_id: UUID, type_: str, text_version: str) -> UUID: ...
+    def has_consent(self, user_id: UUID, type_: str) -> bool: ...
+    def withdraw_consent(self, user_id: UUID, type_: str) -> None: ...
     def get_thresholds(self, patient_id: UUID) -> Optional[Thresholds]: ...
     def save_thresholds(self, patient_id: UUID, physician_id: UUID, t: ThresholdsIn) -> Thresholds: ...
     def list_rules(self, patient_id: UUID, active_only: bool = True) -> list[Rule]: ...
@@ -103,6 +121,10 @@ class Repo(Protocol):
     def delete_rule(self, rule: Rule) -> None: ...
     def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading: ...
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]: ...
+    def review_alerts(self, patient_id: UUID, reading_id: UUID) -> bool: ...
+    def overview(self, patient_ids: list[UUID], since: datetime) -> dict[UUID, "Overview"]: ...
+    def saved_report(self, patient_id: UUID, start: date, end: date, language: str) -> Optional[tuple[list, Optional[str]]]: ...
+    def save_report(self, patient_id: UUID, start: date, end: date, language: str, rows: list, summary: str) -> None: ...
     def list_foods(self) -> list[Food]: ...
     def audit(self, actor_id: Optional[UUID], action: str, entity: str, entity_id: Optional[str], details: dict) -> None: ...
     def notify(self, user_id: UUID, type_: str, payload: dict) -> None: ...
@@ -125,6 +147,7 @@ class MemoryRepo:
         self.foods: list[Food] = []
         self.audit_log: list[dict] = []
         self.notifications: list[dict] = []
+        self.reports: dict[tuple, tuple[list, Optional[str]]] = {}
 
     # users
     def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
@@ -135,7 +158,8 @@ class MemoryRepo:
     def get_user(self, user_id: UUID) -> Optional[User]:
         return self.users.get(user_id)
 
-    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str) -> User:
+    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str,
+                       specialty: Optional[str] = None, workplace: Optional[str] = None) -> User:
         return self.add_user(role, name, user_id)
 
     # care plans
@@ -176,6 +200,14 @@ class MemoryRepo:
         cid = uuid4()
         self.consents.append({"id": cid, "user_id": user_id, "type": type_, "text_version": text_version, "given_at": utcnow()})
         return cid
+
+    def has_consent(self, user_id: UUID, type_: str) -> bool:
+        return any(c["user_id"] == user_id and c["type"] == type_ and not c.get("withdrawn_at") for c in self.consents)
+
+    def withdraw_consent(self, user_id: UUID, type_: str) -> None:
+        for c in self.consents:
+            if c["user_id"] == user_id and c["type"] == type_ and not c.get("withdrawn_at"):
+                c["withdrawn_at"] = utcnow()
 
     # limits
     def get_thresholds(self, patient_id: UUID) -> Optional[Thresholds]:
@@ -223,6 +255,29 @@ class MemoryRepo:
 
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]:
         return [s for s in self.stored if s.patient_id == patient_id and start <= s.out.measured_at < end]
+
+    def review_alerts(self, patient_id: UUID, reading_id: UUID) -> bool:
+        for s in self.stored:
+            if s.patient_id == patient_id and s.out.id == reading_id:
+                for a in s.out.alerts:
+                    a.reviewed = True
+                return True
+        return False
+
+    def overview(self, patient_ids: list[UUID], since: datetime) -> dict[UUID, Overview]:
+        out = {p: Overview(has_limits=p in self.thresholds) for p in patient_ids}
+        for s in self.stored:
+            if s.patient_id in out and s.out.measured_at >= since:
+                out[s.patient_id].entries.append(EntryInfo(s.out.created_at, s.out.measured_at, s.is_critical,
+                                                           sum(not a.reviewed for a in s.out.alerts)))
+        return out
+
+    # reports
+    def saved_report(self, patient_id, start, end, language):
+        return self.reports.get((patient_id, start, end, language))
+
+    def save_report(self, patient_id, start, end, language, rows, summary) -> None:
+        self.reports[(patient_id, start, end, language)] = (rows, summary)
 
     # food table
     def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:

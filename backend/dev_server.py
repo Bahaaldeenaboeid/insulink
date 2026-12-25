@@ -3,32 +3,47 @@
     cd backend
     .venv\\Scripts\\python.exe dev_server.py
 
-Everything is kept in memory and lost when it stops. Emails are not checked and there is one demo physician.
+Everything is kept in memory and lost when it stops. Emails are not checked. Two accounts with invented data are ready:
+DEMO_DOCTOR and DEMO_PATIENT below. Voice, photo and summaries use GROQ_API_KEY and GEMINI_API_KEY from backend/.env;
+a missing key is replaced by a stand-in that answers with fixed DEMO text. Send only invented data to the free AI plans.
 Never deploy this file: Render runs app.main:app, which has none of this.
 """
 from __future__ import annotations
 
+import json
 import os
+import random
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
+
+from dotenv import dotenv_values
 
 # Set before the app loads: demo data only, never the real database.
 os.environ["USE_MEMORY_REPO"] = "true"
 os.environ["SUPABASE_JWT_SECRET"] = SECRET = secrets.token_hex(32)
 
+for key, value in dotenv_values(Path(__file__).with_name(".env")).items():
+    if key.startswith(("GROQ_", "GEMINI_")) and value:  # only the AI settings, never the database
+        os.environ[key] = value
+
 import jwt  # noqa: E402
 import uvicorn  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 from app import deps  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import CarePlanIn, Role, RuleIn, ThresholdsIn  # noqa: E402
 from app.repo import Link, MemoryRepo  # noqa: E402
+from app.services.ai_client import GroqGeminiServices  # noqa: E402
 
 PORT = int(os.getenv("PORT", "8000"))
+DEMO_DOCTOR = ("doctor@demo.test", "demo-doctor")  # work only on this local demo server
+DEMO_PATIENT = ("patient@demo.test", "demo-patient")
 accounts: dict[str, dict] = {}  # email -> {id, password}
 refresh_tokens: dict[str, str] = {}  # token -> email
 
@@ -49,6 +64,42 @@ class DemoRepo(MemoryRepo):
 repo = DemoRepo()
 deps._repo = repo
 doctor = repo.add_user(Role.physician, "Dr. Demo")
+
+
+class DemoAI(GroqGeminiServices):
+    """Uses the real services where there is a key. Without one: fixed answers that say DEMO. Nothing is recognised."""
+
+    async def transcribe(self, audio, extension):
+        if self.groq_key:
+            return await super().transcribe(audio, extension)
+        return "DEMO (no Groq key): قست السكر 185 بعد الغدا، أكلت صحن مقلوبة، وأخذت إنسولين سريع، ومشيت نص ساعة"
+
+    async def extract_json(self, prompt, text, schema, jpeg=None):
+        if self.gemini_key:
+            return await super().extract_json(prompt, text, schema, jpeg)
+        if jpeg is not None:
+            missing = {"found": False}
+            return json.dumps({"value": {"found": True, "value": 142}, "unit": {"found": True, "value": "mg/dL"},
+                               "date": missing, "time": missing, "range_flag": missing})
+        return json.dumps({"reading": {"value": 185, "unit": None, "meter_flag": None, "context": "post_meal", "measured_at": None},
+                           "meals": [{"description": "مقلوبة", "portion": "صحن", "portions": 1, "food_ref": None, "carbs_g_said": None, "eaten_at": None}],
+                           "exercise": {"type": "مشي", "duration_min": 30, "intensity": None, "started_at": None},
+                           "insulin": [{"kind": "rapid", "units": None, "taken_at": None}],
+                           "notes": {"text": "DEMO: fixed example, not what you said", "is_medical": False}})
+
+    async def summarize(self, prompt, text, schema):
+        if self.gemini_key:
+            return await super().summarize(prompt, text, schema)
+        d = json.loads(text)
+        return json.dumps({"summary": (
+            f"DEMO (بدون مفتاح Gemini): {d['abnormal_readings']} قراءات غير طبيعية من {d['readings_in_period']}." if "Arabic" in prompt else
+            f"DEMO text (no Gemini key): {d['abnormal_readings']} of {d['readings_in_period']} readings were abnormal, "
+            f"{d['low_readings']} low and {d['high_readings']} high.")})
+
+
+_s = deps.get_settings()
+demo_ai = DemoAI(_s.groq_api_key, _s.gemini_api_key, _s.groq_stt_model, _s.gemini_extract_model, summary_model=_s.gemini_summary_model)
+app.dependency_overrides[deps.get_ai] = lambda: demo_ai
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -97,7 +148,42 @@ def new_code() -> dict:
     return {"code": repo.create_care_plan(doctor.id, plan)[1].code}
 
 
+def fill_with_invented_data() -> None:
+    """The two demo accounts and four weeks of invented readings, entered through the real API."""
+    accounts[DEMO_DOCTOR[0]] = {"id": str(doctor.id), "password": DEMO_DOCTOR[1]}
+    accounts[DEMO_PATIENT[0]] = {"id": str(uuid4()), "password": DEMO_PATIENT[1]}
+    api = TestClient(app, headers={"Authorization": "Bearer " + session(DEMO_PATIENT[0])["access_token"]})
+
+    def post(path: str, body: dict) -> None:
+        r = api.post("/api/v1" + path, json=body)
+        assert r.status_code < 300, r.text
+
+    post("/me/profile", {"role": "patient", "full_name": "Demo Patient", "accept_processing": True, "consent_text_version": "1.0"})
+    post("/consents", {"type": "cross_border", "text_version": "1.0"})
+    plan = CarePlanIn(patient_name="Demo Patient", care_end=(datetime.now() + timedelta(days=60)).date())
+    post("/links/join", {"code": repo.create_care_plan(doctor.id, plan)[1].code, "accept_plan_and_price": True, "consent_text_version": "1.0"})
+    rng, now = random.Random(7), datetime.now(timezone.utc)
+    for day in range(28, -1, -1):
+        for hour, context, usual in ((7, "fasting", 115), (13, "pre_meal", 120), (15, "post_meal", 165), (22, "bedtime", 135)):
+            at = datetime.now(_s.timezone).replace(hour=hour, minute=rng.randrange(50), second=0, microsecond=0) - timedelta(days=day)
+            if at > now:
+                continue
+            body = {"value": round(rng.gauss(usual, 22)), "context": context, "measured_at": at.isoformat(), "confirmed_extreme": True}
+            if context == "post_meal":
+                body["meals"] = [{"description": rng.choice(["Maqluba", "Musakhan", "Lentil soup"]), "carbs_g": rng.randrange(45, 90, 5),
+                                  "eaten_at": (at - timedelta(minutes=90)).isoformat()}]
+                if rng.random() < 0.8:
+                    body["insulin"] = [{"kind": "rapid", "units": rng.randrange(4, 9), "taken_at": (at - timedelta(minutes=95)).isoformat()}]
+            if day in (2, 5) and context == "bedtime":
+                body |= {"value": 58, "exercise": {"type": "Football", "duration_min": 60, "started_at": (at - timedelta(hours=3)).isoformat()}}
+            if day == 3 and context == "post_meal":
+                body |= {"value": 290, "notes": {"text": "Fever since the morning", "is_medical": True}}
+            post("/entries/readings", body)
+
+
 if __name__ == "__main__":
-    print(f"\n  Insulink demo server (nothing is saved)\n  Physician code to join:  {new_code()['code']}"
+    fill_with_invented_data()
+    ai = ", ".join(f"{n}: {'your key' if k else 'DEMO answers'}" for n, k in (("Groq", _s.groq_api_key), ("Gemini", _s.gemini_api_key)))
+    print(f"\n  Insulink demo server (nothing is saved)\n  Demo accounts:           see DEMO_DOCTOR and DEMO_PATIENT in dev_server.py\n  AI services:             {ai}\n  Physician code to join:  {new_code()['code']}"
           f"\n  More codes:              http://127.0.0.1:{PORT}/dev/code\n", file=sys.stderr, flush=True)
     uvicorn.run(app, host="127.0.0.1", port=PORT)

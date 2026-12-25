@@ -36,7 +36,7 @@ def get_repo() -> Repo:
 
 def get_ai(s: Settings = Depends(get_settings)) -> AIServices:
     """Groq + Gemini. The tests replace this with a fake service."""
-    return GroqGeminiServices(s.groq_api_key, s.gemini_api_key, s.groq_stt_model, s.gemini_extract_model)
+    return GroqGeminiServices(s.groq_api_key, s.gemini_api_key, s.groq_stt_model, s.gemini_extract_model, summary_model=s.gemini_summary_model)
 
 
 _jwks_client: Optional[jwt.PyJWKClient] = None
@@ -77,6 +77,14 @@ def current_user(claims: dict = Depends(token_claims), repo: Repo = Depends(get_
 def patient_user(user: User = Depends(current_user)) -> User:
     if user.role != Role.patient:
         raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "patients_only", "message": "This action is for patients."})
+    return user
+
+
+def ai_patient(user: User = Depends(patient_user), repo: Repo = Depends(get_repo)) -> User:
+    """Voice notes and photos leave the country (Groq, Google): only with the patient's documented consent (SRS 8.3)."""
+    if not repo.has_consent(user.id, "cross_border"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "ai_consent_required",
+                            "message": "Please agree to the use of AI services abroad first, or type the entry."})
     return user
 
 

@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 
 from .models import (AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
                      Role, Rule, RuleIn, Thresholds, ThresholdsIn)
-from .repo import Code, Food, Link, StoredReading, User, new_code, utcnow
+from .repo import Code, EntryInfo, Food, Link, Overview, StoredReading, User, new_code, utcnow
 from .services.validation import CheckedReading
 
 
@@ -46,11 +46,15 @@ class PostgresRepo:
                            where u.id = %s""", (user_id,))
         return User(row["id"], Role(row["role"]), row["name"]) if row else None
 
-    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str) -> User:
+    def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str,
+                       specialty: Optional[str] = None, workplace: Optional[str] = None) -> User:
         with self._conn() as c, c.transaction():
             c.execute("insert into users (id, email, role, language) values (%s,%s,%s,%s)", (user_id, email, role.value, language))
-            table = "patients" if role == Role.patient else "physicians"
-            c.execute(f"insert into {table} (user_id, full_name) values (%s,%s)", (user_id, name))
+            if role == Role.patient:
+                c.execute("insert into patients (user_id, full_name) values (%s,%s)", (user_id, name))
+            else:
+                c.execute("insert into physicians (user_id, full_name, specialty, workplace) values (%s,%s,%s,%s)",
+                          (user_id, name, specialty, workplace))
         return User(user_id, role, name)
 
     def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
@@ -125,6 +129,12 @@ class PostgresRepo:
     def add_consent(self, user_id: UUID, type_: str, text_version: str) -> UUID:
         return self._one("insert into consents (user_id, type, text_version) values (%s,%s,%s) returning id",
                          (user_id, type_, text_version))["id"]
+
+    def has_consent(self, user_id: UUID, type_: str) -> bool:
+        return self._one("select 1 from consents where user_id=%s and type=%s and withdrawn_at is null limit 1", (user_id, type_)) is not None
+
+    def withdraw_consent(self, user_id: UUID, type_: str) -> None:
+        self._exec("update consents set withdrawn_at=now() where user_id=%s and type=%s and withdrawn_at is null", (user_id, type_))
 
     # ---------------- limits
     def get_thresholds(self, patient_id: UUID) -> Optional[Thresholds]:
@@ -212,7 +222,8 @@ class PostgresRepo:
 
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]:
         rows = self._all("""select g.*, coalesce(json_agg(json_build_object('type', a.type, 'severity', a.severity,
-                                   'message', a.evidence->>'message')) filter (where a.id is not null), '[]') as alerts
+                                   'message', a.evidence->>'message',
+                                   'reviewed', a.status = 'reviewed')) filter (where a.id is not null), '[]') as alerts
                             from glucose_readings g left join alerts a on a.reading_id = g.id
                             where g.patient_id = %s and g.measured_at >= %s and g.measured_at < %s
                             group by g.id order by g.measured_at""", (patient_id, start, end))
@@ -244,6 +255,37 @@ class PostgresRepo:
             for n in c.execute("select * from notes where reading_id = any(%s)", (ids,)):
                 out[n["reading_id"]]["notes"] = NoteIn(text=n["text"], is_medical=n["is_medical"], source=n["source"])
         return out
+
+    def review_alerts(self, patient_id: UUID, reading_id: UUID) -> bool:
+        with self._conn() as c, c.transaction():
+            if not c.execute("select 1 from glucose_readings where id=%s and patient_id=%s", (reading_id, patient_id)).fetchone():
+                return False
+            c.execute("update alerts set status='reviewed', updated_at=now() where reading_id=%s and status='open'", (reading_id,))
+        return True
+
+    def overview(self, patient_ids: list[UUID], since: datetime) -> dict[UUID, Overview]:
+        out = {p: Overview() for p in patient_ids}
+        if not patient_ids:
+            return out
+        with self._conn() as c:
+            for r in c.execute("select distinct patient_id from alert_thresholds where patient_id = any(%s)", (patient_ids,)):
+                out[r["patient_id"]].has_limits = True
+            for r in c.execute("""select g.patient_id, g.created_at, g.measured_at, coalesce(bool_or(a.severity = 'critical'), false) as critical,
+                                        count(a.id) filter (where a.status = 'open') as open_alerts
+                                 from glucose_readings g left join alerts a on a.reading_id = g.id
+                                 where g.patient_id = any(%s) and g.measured_at >= %s group by g.id""", (patient_ids, since)):
+                out[r["patient_id"]].entries.append(EntryInfo(r["created_at"], r["measured_at"], r["critical"], r["open_alerts"]))
+        return out
+
+    # ---------------- reports
+    def saved_report(self, patient_id: UUID, start: date, end: date, language: str) -> Optional[tuple[list, Optional[str]]]:
+        r = self._one("""select rows, summary from reports where patient_id=%s and period_from=%s and period_to=%s and language=%s
+                         order by generated_at desc limit 1""", (patient_id, start, end, language))
+        return (r["rows"], r["summary"]) if r else None
+
+    def save_report(self, patient_id: UUID, start: date, end: date, language: str, rows: list, summary: str) -> None:
+        self._exec("insert into reports (patient_id, period_from, period_to, language, rows, summary) values (%s,%s,%s,%s,%s,%s)",
+                   (patient_id, start, end, language, json.dumps(rows), summary))
 
     # ---------------- food table
     def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:

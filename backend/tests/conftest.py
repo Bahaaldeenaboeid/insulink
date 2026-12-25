@@ -65,6 +65,8 @@ def people(repo):
     b = repo.add_user(Role.physician, "Dr. B")
     x = repo.add_user(Role.patient, "Patient X")
     y = repo.add_user(Role.patient, "Patient Y")
+    for patient in (x, y):  # most tests are not about the consent for AI services abroad
+        repo.add_consent(patient.id, "cross_border", "1.0")
     h = {k: {"Authorization": f"Bearer {token_for(u.id)}"} for k, u in {"A": a, "B": b, "X": x, "Y": y}.items()}
     return {"A": a, "B": b, "X": x, "Y": y, "h": h}
 

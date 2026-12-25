@@ -6,15 +6,28 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.concurrency import run_in_threadpool
 
 from ..config import Settings
-from ..deps import get_repo, get_settings, physician_user
-from ..models import CarePlanIn, CarePlanOut, CarePlanPatch, Rule, RuleIn, RulePatch, Thresholds, ThresholdsIn
-from ..repo import Repo, User, utcnow
-from ..services import delivery
+from ..deps import get_ai, get_repo, get_settings, physician_user
+from ..models import CarePlanIn, CarePlanOut, CarePlanPatch, PatientRow, ReportIn, ReportOut, Rule, RuleIn, RulePatch, Thresholds, ThresholdsIn
+from ..repo import Link, Repo, StoredReading, User, utcnow
+from ..services import delivery, report, unusual
+from ..services.ai_client import AIServices
 from .common import plan_out, supervised_link
 
 router = APIRouter(prefix="/api/v1", tags=["physician"])
+
+
+HISTORY = timedelta(days=90)
+
+
+def _visible(repo: Repo, link: Link, start: datetime, end: datetime) -> tuple[list[StoredReading], int]:
+    """Entries already delivered to the physician (FR-03), and how many still wait."""
+    now = utcnow()
+    items = repo.readings(link.patient_id, start, end)
+    seen = [r for r in items if delivery.visible_to_physician(r.out.created_at, r.is_critical, link.delivery, link.critical_bypass, now)]
+    return seen, len(items) - len(seen)
 
 
 def _today(s: Settings) -> date:
@@ -33,17 +46,32 @@ def register_patient(plan: CarePlanIn, user: User = Depends(physician_user), rep
     return plan_out(link, code)
 
 
-@router.get("/physician/patients", response_model=list[CarePlanOut])
-def my_patients(user: User = Depends(physician_user), repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> list[CarePlanOut]:
-    today = _today(s)
-    out = []
+@router.get("/physician/patients", response_model=list[PatientRow])
+def my_patients(user: User = Depends(physician_user), repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> list[PatientRow]:
+    """FR-16: critical patients first. Only delivered entries count, as on the dashboard."""
+    today, now = _today(s), utcnow()
+    links = []
     for link in repo.links_of_physician(user.id):
         if link.status == "active" and link.care_end and link.care_end < today:  # FR-04: automatic end
             link.status, link.ended_by, link.ended_at = "ended", "expiry", utcnow()
             repo.update_link(link)
             repo.audit(None, "care_plan.expire", "care_links", str(link.id), {})
-        out.append(plan_out(link))
-    return out
+        links.append(link)
+    info = repo.overview([l.patient_id for l in links if l.patient_id and l.is_active(today)], now - HISTORY)
+    rows = []
+    for link in links:
+        row = PatientRow(**plan_out(link).model_dump())
+        if link.patient_id in info and link.is_active(today):
+            o = info[link.patient_id]
+            seen = [e for e in o.entries
+                    if delivery.visible_to_physician(e.created_at, e.is_critical, link.delivery, link.critical_bypass, now)]
+            row.open_alerts = sum(e.open_alerts for e in seen)
+            row.last_entry_at = max((e.measured_at for e in seen), default=None)
+            row.attention = ("critical" if any(e.is_critical and e.open_alerts for e in seen) else
+                             "needs_review" if row.open_alerts else "stable" if o.has_limits else "limits_not_set")
+        rows.append(row)
+    order = {"critical": 0, "needs_review": 1, "limits_not_set": 2, "stable": 3}
+    return sorted(rows, key=lambda r: (order.get(r.attention, 4), r.status == "ended", r.patient_name))
 
 
 @router.patch("/links/{link_id}", response_model=CarePlanOut)
@@ -142,9 +170,63 @@ def patient_readings(patient_id: UUID, days: int = Query(7, ge=1, le=90), user: 
     """Entries the physician has received so far, following the delivery schedule."""
     link = supervised_link(repo, user, patient_id, _today(s))
     now = utcnow()
-    items = repo.readings(patient_id, now - timedelta(days=days), now + timedelta(minutes=5))
-    visible = [r.out for r in items
-               if delivery.visible_to_physician(r.out.created_at, r.is_critical, link.delivery, link.critical_bypass, now)]
+    seen, waiting = _visible(repo, link, now - timedelta(days=days), now + timedelta(minutes=5))
+    visible = [r.out for r in seen]
     nxt = delivery.next_delivery_time(link.delivery, now, s.timezone)
     return {"readings": [v.model_dump(mode="json") for v in sorted(visible, key=lambda x: x.measured_at, reverse=True)],
-            "waiting_for_next_delivery": len(items) - len(visible), "next_delivery": nxt.isoformat() if nxt else None}
+            "waiting_for_next_delivery": waiting, "next_delivery": nxt.isoformat() if nxt else None}
+
+
+@router.get("/patients/{patient_id}/unusual")
+def unusual_readings(patient_id: UUID, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                     s: Settings = Depends(get_settings)) -> dict:
+    """FR-15: readings far from what is normal for this patient (Isolation Forest). Information only, not an alert."""
+    link = supervised_link(repo, user, patient_id, _today(s))
+    now = utcnow()
+    seen, _ = _visible(repo, link, now - HISTORY, now + timedelta(minutes=5))
+    ids = unusual.find([r.out for r in seen], s.timezone)
+    return {"status": "not_enough_data" if ids is None else "ready", "reading_ids": [str(i) for i in ids or []]}
+
+
+@router.post("/patients/{patient_id}/readings/{reading_id}/review", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+def mark_reviewed(patient_id: UUID, reading_id: UUID, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                  s: Settings = Depends(get_settings)) -> Response:
+    """FR-ANA-003: the physician has looked at the alerts of this reading."""
+    supervised_link(repo, user, patient_id, _today(s))
+    if not repo.review_alerts(patient_id, reading_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "not_found", "message": "Reading not found."})
+    repo.audit(user.id, "alerts.review", "glucose_readings", str(reading_id), {})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------- report of abnormal readings (FR-17, FR-18) ----------------
+@router.post("/patients/{patient_id}/reports", response_model=ReportOut)
+async def abnormal_report(patient_id: UUID, body: ReportIn, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                          ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> ReportOut:
+    """Every abnormal reading with what was recorded before it. The AI only words the summary; without it the report still opens."""
+    start = datetime.combine(body.from_, datetime.min.time(), tzinfo=s.timezone)
+    end = datetime.combine(body.to + timedelta(days=1), datetime.min.time(), tzinfo=s.timezone)
+
+    def load():
+        link = supervised_link(repo, user, patient_id, _today(s))
+        seen, _ = _visible(repo, link, (start - report.LOOK_BACK).astimezone(timezone.utc), end.astimezone(timezone.utc))
+        repo.audit(user.id, "report.view", "reports", str(patient_id), body.model_dump(mode="json"))
+        return [r.out for r in seen], repo.has_consent(patient_id, "cross_border"), repo.saved_report(patient_id, body.from_, body.to, body.language)
+
+    readings, consent, saved = await run_in_threadpool(load)
+    rows, stats = report.build(readings, start)
+    out = ReportOut(from_=body.from_, to=body.to, stats=stats, rows=rows, summary_status="nothing_to_report")
+    if not rows:
+        return out
+    if not consent:
+        out.summary_status = "no_consent"
+        return out
+    key = [r.model_dump(mode="json", exclude={"reviewed"}) for r in rows] + [stats.model_dump()]
+    if saved and saved[1] and saved[0] == key:  # FR-REP-001: nothing new, no second AI request
+        out.summary = saved[1]
+    else:
+        out.summary = await report.summarize(ai, rows, stats, body.language, s.timezone, s.ai_timeout_s, s.summary_prompt)
+        if out.summary:
+            await run_in_threadpool(repo.save_report, patient_id, body.from_, body.to, body.language, key, out.summary)
+    out.summary_status = "ready" if out.summary else "unavailable"
+    return out

@@ -204,6 +204,7 @@ class AlertOut(BaseModel):
     type: str
     severity: Severity
     message: str
+    reviewed: bool = False  # the physician has looked at it (FR-ANA-003)
 
 
 class InstructionOut(BaseModel):
@@ -366,3 +367,79 @@ class ProfileIn(BaseModel):
     language: str = Field(default="ar", pattern="^(ar|en)$")
     accept_processing: bool
     consent_text_version: str = Field(min_length=1, max_length=20)
+    specialty: Optional[str] = Field(default=None, min_length=1, max_length=120)  # physicians only (FR-AUTH-004)
+    workplace: Optional[str] = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def physician_details(self) -> "ProfileIn":
+        if self.role == Role.physician and not (self.specialty and self.workplace):
+            raise ValueError("physicians must give their specialty and workplace")
+        return self
+
+
+class ConsentIn(BaseModel):
+    """Consent to the AI services abroad (SRS 8.3). The other consents are given at sign-up and when joining."""
+    type: str = Field(pattern="^cross_border$")
+    text_version: str = Field(min_length=1, max_length=20)
+
+
+# ---------------------------------------------------------------------------
+# Physician dashboard: patient list (FR-16) and report of abnormal readings (FR-17, FR-18)
+# ---------------------------------------------------------------------------
+class PatientRow(CarePlanOut):
+    attention: Optional[str] = None  # critical | needs_review | stable | limits_not_set; empty = not active
+    open_alerts: int = 0
+    last_entry_at: Optional[datetime] = None
+
+
+class ReportIn(BaseModel):
+    from_: date = Field(alias="from")
+    to: date
+    language: str = Field(default="ar", pattern="^(ar|en)$")
+
+    @model_validator(mode="after")
+    def period(self) -> "ReportIn":
+        if not 0 <= (self.to - self.from_).days < 90:
+            raise ValueError("choose a period of 1 to 90 days")
+        return self
+
+
+class ReportEvent(BaseModel):
+    """Something the patient recorded before an abnormal reading."""
+    kind: str  # meal | insulin | exercise | note
+    at: datetime
+    source: Source
+    text: str  # dish, insulin kind, type of exercise or the note
+    portion: Optional[str] = None
+    amount: Optional[float] = None  # grams of carbohydrates, units or minutes
+    is_medical: bool = False
+
+
+class ReportRow(BaseModel):
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    context: Context
+    source: Source
+    direction: str  # low | high
+    severity: Severity
+    reviewed: bool = False
+    events: list[ReportEvent] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)  # possible reasons: exercise | meal_without_rapid | illness_or_stress
+
+
+class ReportStats(BaseModel):
+    readings: int
+    abnormal: int
+    low: int
+    high: int
+
+
+class ReportOut(BaseModel):
+    from_: date = Field(serialization_alias="from")
+    to: date
+    stats: ReportStats
+    rows: list[ReportRow]
+    summary: Optional[str] = None
+    summary_status: str  # ready | unavailable | no_consent | nothing_to_report

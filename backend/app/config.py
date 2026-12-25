@@ -16,8 +16,10 @@ class Settings:
     gemini_api_key: str
     groq_stt_model: str
     gemini_extract_model: str
+    gemini_summary_model: str
     voice_prompt: str      # empty = the prompt in app/services/prompts.py
     meter_prompt: str
+    summary_prompt: str
     ai_timeout_s: float
     job_secret: str
     timezone: ZoneInfo
@@ -36,8 +38,10 @@ def load_settings() -> Settings:
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
         groq_stt_model=os.getenv("GROQ_STT_MODEL") or "whisper-large-v3",
         gemini_extract_model=os.getenv("GEMINI_EXTRACT_MODEL") or "gemini-3.5-flash-lite",
+        gemini_summary_model=os.getenv("GEMINI_SUMMARY_MODEL") or "gemini-3.8-flash",
         voice_prompt=os.getenv("VOICE_PROMPT", ""),
         meter_prompt=os.getenv("METER_PROMPT", ""),
+        summary_prompt=os.getenv("SUMMARY_PROMPT", ""),
         ai_timeout_s=float(os.getenv("AI_TIMEOUT_S") or 13),
         job_secret=os.getenv("JOB_SECRET", ""),
         timezone=ZoneInfo(os.getenv("APP_TIMEZONE", "Asia/Hebron")),

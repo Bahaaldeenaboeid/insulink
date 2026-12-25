@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from tinytag import TinyTag
 
 from ..config import Settings
-from ..deps import get_ai, get_repo, get_settings, patient_user
+from ..deps import ai_patient, get_ai, get_repo, get_settings
 from ..models import MeterPhotoOut, VoiceOut
 from ..repo import Repo, User, utcnow
 from ..services import extraction, photo
@@ -50,7 +50,7 @@ def _unavailable(what: str, reason: str, **extra) -> HTTPException:
 
 
 @router.post("/voice", response_model=VoiceOut)
-async def voice(audio: UploadFile = File(...), _: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+async def voice(audio: UploadFile = File(...), _: User = Depends(ai_patient), repo: Repo = Depends(get_repo),
                 ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> VoiceOut:
     """Voice note (Arabic or English, up to 60 s) → transcript and filled-in fields for the patient to check."""
     ext = AUDIO_TYPES.get((audio.filename or "").rsplit(".", 1)[-1].lower())
@@ -81,7 +81,7 @@ async def voice(audio: UploadFile = File(...), _: User = Depends(patient_user), 
 @router.post("/meter-photo", response_model=MeterPhotoOut)
 async def meter_photo(image: UploadFile = File(...),
                       taken_at: Optional[datetime] = Form(None, description="When the photo was taken; used if the meter shows no time"),
-                      _: User = Depends(patient_user), ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> MeterPhotoOut:
+                      _: User = Depends(ai_patient), ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> MeterPhotoOut:
     """Photo of the meter screen → value, unit, date and time for the patient to check."""
     data = await _read(image)
     try:
