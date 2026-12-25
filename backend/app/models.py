@@ -80,6 +80,7 @@ class MealIn(BaseModel):
     carbs_g: Optional[float] = Field(default=None, ge=0, le=400)
     food_item_id: Optional[UUID] = None
     eaten_at: Optional[datetime] = None
+    source: Optional[Source] = None  # how this part was entered; empty = same as the reading (FR-10 e)
 
 
 class ExerciseIn(BaseModel):
@@ -87,17 +88,20 @@ class ExerciseIn(BaseModel):
     duration_min: int = Field(ge=1, le=600)
     intensity: Optional[str] = Field(default=None, pattern="^(low|moderate|high)$")
     started_at: Optional[datetime] = None
+    source: Optional[Source] = None  # how this part was entered; empty = same as the reading (FR-10 e)
 
 
 class InsulinIn(BaseModel):
     kind: str = Field(pattern="^(rapid|basal)$")
     units: float = Field(ge=0.5, le=100)
     taken_at: Optional[datetime] = None
+    source: Optional[Source] = None  # how this part was entered; empty = same as the reading (FR-10 e)
 
 
 class NoteIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     is_medical: bool = False
+    source: Optional[Source] = None  # how this part was entered; empty = same as the reading (FR-10 e)
 
 
 class ReadingIn(BaseModel):
@@ -109,6 +113,7 @@ class ReadingIn(BaseModel):
     measured_at: datetime
     source: Source = Source.text
     confirmed_extreme: bool = False
+    confirmed: bool = False  # the patient pressed Confirm; required for voice and photo (BR-03)
     meals: list[MealIn] = Field(default_factory=list)
     exercise: Optional[ExerciseIn] = None
     insulin: list[InsulinIn] = Field(default_factory=list)
@@ -119,6 +124,69 @@ class ReadingIn(BaseModel):
         if (self.value is None) == (self.meter_flag is None):
             raise ValueError("give either a glucose value or a meter flag (HI/LO), not both")
         return self
+
+    def uses_ai(self) -> bool:
+        """True when any part of the entry was filled in from a voice note or a photo."""
+        parts = [self, *self.meals, *self.insulin, self.exercise, self.notes]
+        return any(p is not None and p.source in (Source.voice, Source.photo) for p in parts)
+
+
+# ---------------------------------------------------------------------------
+# Drafts filled in by the AI services (FR-06, FR-09). A draft is only shown to the patient:
+# nothing is saved until the patient confirms and the app sends POST /entries/readings.
+# ---------------------------------------------------------------------------
+class DraftIssue(BaseModel):
+    """Something the patient should check before confirming."""
+    field: str
+    code: str
+    message: str
+
+
+class ReadingDraft(BaseModel):
+    value: Optional[float] = None
+    unit: Unit = Unit.mgdl
+    meter_flag: Optional[MeterFlag] = None
+    range_flag: RangeFlag = RangeFlag.none
+    context: Optional[Context] = None
+    measured_at: datetime
+    time_found: bool  # False = nothing was said about the time, so the current time is proposed
+
+
+class MealDraft(BaseModel):
+    description: str
+    portion: Optional[str] = None
+    carbs_g: Optional[float] = None
+    carbs_basis: Optional[str] = None  # "table" = local food table, "patient" = said by the patient
+    food_item_id: Optional[UUID] = None
+    eaten_at: Optional[datetime] = None
+
+
+class ExerciseDraft(BaseModel):
+    type: str
+    duration_min: Optional[int] = None
+    intensity: Optional[str] = None
+    started_at: Optional[datetime] = None
+
+
+class InsulinDraft(BaseModel):
+    kind: Optional[str] = None
+    units: Optional[float] = None
+    taken_at: Optional[datetime] = None
+
+
+class EntryDraft(BaseModel):
+    reading: ReadingDraft
+    meals: list[MealDraft] = Field(default_factory=list)
+    exercise: Optional[ExerciseDraft] = None
+    insulin: list[InsulinDraft] = Field(default_factory=list)
+    notes: Optional[NoteIn] = None
+
+
+class VoiceOut(BaseModel):
+    transcript: str
+    language: str
+    draft: EntryDraft
+    issues: list[DraftIssue] = Field(default_factory=list)
 
 
 class AlertOut(BaseModel):

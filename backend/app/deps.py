@@ -11,6 +11,7 @@ from fastapi import Depends, Header, HTTPException, status
 from .config import Settings, load_settings
 from .models import Role
 from .repo import MemoryRepo, Repo, User
+from .services.ai_client import AIServices, GroqGeminiServices
 
 
 @lru_cache
@@ -31,6 +32,11 @@ def get_repo() -> Repo:
             from .pg_repo import PostgresRepo
             _repo = PostgresRepo(s.database_url)
     return _repo
+
+
+def get_ai(s: Settings = Depends(get_settings)) -> AIServices:
+    """Groq + Gemini. The tests replace this with a fake service."""
+    return GroqGeminiServices(s.groq_api_key, s.gemini_api_key, s.groq_stt_model, s.gemini_extract_model)
 
 
 _jwks_client: Optional[jwt.PyJWKClient] = None

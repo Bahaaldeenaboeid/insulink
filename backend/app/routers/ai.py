@@ -1,0 +1,77 @@
+"""AI-assisted entry: voice note (FR-09). It returns a draft; it never saves an entry (BR-03)."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from io import BytesIO
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from tinytag import TinyTag
+
+from ..config import Settings
+from ..deps import get_ai, get_repo, get_settings, patient_user
+from ..models import VoiceOut
+from ..repo import Repo, User, utcnow
+from ..services import extraction
+from ..services.ai_client import AIServices, AIUnavailable
+
+log = logging.getLogger("insulink.ai")
+router = APIRouter(prefix="/api/v1/ai", tags=["AI-assisted entry"])
+
+MAX_BYTES = 5 * 1024 * 1024  # FR-AIX-001
+MAX_SECONDS = 60
+AUDIO_TYPES = {"m4a": "m4a", "mp4": "m4a", "mp3": "mp3", "ogg": "ogg", "opus": "ogg", "wav": "wav", "flac": "flac"}
+
+
+async def _read(file: UploadFile) -> bytes:
+    """Read the upload into memory and delete its temporary copy at once (SRS 4.4)."""
+    try:
+        data = await file.read(MAX_BYTES + 1)
+    finally:
+        await file.close()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, {"code": "file_too_large", "message": "The file is larger than 5 MB."})
+    return data
+
+
+def _seconds(data: bytes, extension: str) -> Optional[float]:
+    try:
+        return TinyTag.get(filename=f"audio.{extension}", file_obj=BytesIO(data)).duration
+    except Exception:  # damaged or not an audio file
+        return None
+
+
+def _unavailable(what: str, reason: str, **extra) -> HTTPException:
+    log.warning("%s entry unavailable: %s", what, reason)  # never log what the patient said
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, {"code": f"{what}_unavailable", **extra})
+
+
+@router.post("/voice", response_model=VoiceOut)
+async def voice(audio: UploadFile = File(...), _: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+                ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> VoiceOut:
+    """Voice note (Arabic or English, up to 60 s) → transcript and filled-in fields for the patient to check."""
+    ext = AUDIO_TYPES.get((audio.filename or "").rsplit(".", 1)[-1].lower())
+    data = await _read(audio)
+    if ext is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, {"code": "audio_type", "message": "Send the recording as m4a, mp3, ogg, wav or flac."})
+    seconds = await run_in_threadpool(_seconds, data, ext)
+    if not seconds:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, {"code": "audio_unreadable", "message": "The recording could not be read. Please record again."})
+    if seconds > MAX_SECONDS + 0.5:  # recorders often add a fraction of a second
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, {"code": "audio_too_long", "message": "The recording is longer than 60 seconds."})
+
+    foods = await run_in_threadpool(repo.list_foods)
+    transcript = ""
+    try:
+        async with asyncio.timeout(s.ai_timeout_s):  # NFR-10: the patient gets an answer within 15 s
+            transcript = await ai.transcribe(data, ext)
+            if not transcript:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "no_speech", "message": "No speech was heard. Please record again or type."})
+            draft, issues = await extraction.extract_voice(ai, transcript, foods, utcnow(), s.timezone, s.voice_prompt)
+    except (AIUnavailable, extraction.ExtractionFailed, TimeoutError) as e:
+        # FR-09: the patient continues by typing and keeps the text already captured
+        raise _unavailable("voice", str(e) or type(e).__name__, message="Voice is not available now. Please type the entry.",
+                           transcript=transcript or None)
+    return VoiceOut(transcript=transcript, language=extraction.spoken_language(transcript), draft=draft, issues=issues)

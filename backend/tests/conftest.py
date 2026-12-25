@@ -49,6 +49,16 @@ def client(repo):
 
 
 @pytest.fixture
+def use_ai():
+    """use_ai(FakeAI(...)) replaces Groq and Gemini for one test."""
+    def use(fake):
+        app.dependency_overrides[deps.get_ai] = lambda: fake
+        return fake
+    yield use
+    app.dependency_overrides.pop(deps.get_ai, None)
+
+
+@pytest.fixture
 def people(repo):
     """Physician A, physician B, patient X, patient Y with auth headers."""
     a = repo.add_user(Role.physician, "Dr. A")

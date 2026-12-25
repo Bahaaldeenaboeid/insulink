@@ -19,6 +19,9 @@ router = APIRouter(prefix="/api/v1", tags=["patient"])
 @router.post("/entries/readings", response_model=ReadingOut, status_code=status.HTTP_201_CREATED)
 def create_reading(entry: ReadingIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
                    s: Settings = Depends(get_settings)) -> ReadingOut:
+    if entry.uses_ai() and not entry.confirmed:  # BR-03: AI-filled values need the patient's confirmation
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "confirm_required",
+                            "message": "Please check the filled-in values and confirm them before saving."})
     try:
         checked = check_reading(entry, local_tz=s.timezone)
     except EntryError as e:

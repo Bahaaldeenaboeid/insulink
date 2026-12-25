@@ -68,6 +68,16 @@ class Code:
 
 
 @dataclass
+class Food:
+    """One row of the Palestinian food carbohydrate table (FR-07)."""
+    id: UUID
+    name_ar: str
+    name_en: str
+    portion: str
+    carbs_g: float
+
+
+@dataclass
 class StoredReading:
     out: ReadingOut
     patient_id: UUID
@@ -93,6 +103,7 @@ class Repo(Protocol):
     def delete_rule(self, rule: Rule) -> None: ...
     def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading: ...
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]: ...
+    def list_foods(self) -> list[Food]: ...
     def audit(self, actor_id: Optional[UUID], action: str, entity: str, entity_id: Optional[str], details: dict) -> None: ...
     def notify(self, user_id: UUID, type_: str, payload: dict) -> None: ...
 
@@ -111,6 +122,7 @@ class MemoryRepo:
         self.superseded: set[UUID] = set()
         self.stored: list[StoredReading] = []
         self.linked: list[dict] = []
+        self.foods: list[Food] = []
         self.audit_log: list[dict] = []
         self.notifications: list[dict] = []
 
@@ -210,6 +222,15 @@ class MemoryRepo:
 
     def readings(self, patient_id: UUID, start: datetime, end: datetime) -> list[StoredReading]:
         return [s for s in self.stored if s.patient_id == patient_id and start <= s.out.measured_at < end]
+
+    # food table
+    def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:
+        f = Food(uuid4(), name_ar, name_en, portion, carbs_g)
+        self.foods.append(f)
+        return f
+
+    def list_foods(self) -> list[Food]:
+        return list(self.foods)
 
     # audit and notifications
     def audit(self, actor_id, action, entity, entity_id, details) -> None:

@@ -14,6 +14,11 @@ class Settings:
     supabase_jwks_url: str
     groq_api_key: str
     gemini_api_key: str
+    groq_stt_model: str
+    gemini_extract_model: str
+    voice_prompt: str      # empty = the prompt in app/services/prompts.py
+    meter_prompt: str
+    ai_timeout_s: float
     job_secret: str
     timezone: ZoneInfo
     use_memory_repo: bool
@@ -29,6 +34,11 @@ def load_settings() -> Settings:
         supabase_jwks_url=os.getenv("SUPABASE_JWKS_URL", f"{url}/auth/v1/.well-known/jwks.json" if url else ""),
         groq_api_key=os.getenv("GROQ_API_KEY", ""),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
+        groq_stt_model=os.getenv("GROQ_STT_MODEL") or "whisper-large-v3",
+        gemini_extract_model=os.getenv("GEMINI_EXTRACT_MODEL") or "gemini-3.5-flash-lite",
+        voice_prompt=os.getenv("VOICE_PROMPT", ""),
+        meter_prompt=os.getenv("METER_PROMPT", ""),
+        ai_timeout_s=float(os.getenv("AI_TIMEOUT_S") or 13),
         job_secret=os.getenv("JOB_SECRET", ""),
         timezone=ZoneInfo(os.getenv("APP_TIMEZONE", "Asia/Hebron")),
         use_memory_repo=os.getenv("USE_MEMORY_REPO", "false").lower() == "true" or not os.getenv("DATABASE_URL"),

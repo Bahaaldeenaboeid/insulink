@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 
 from .models import (AlertOut, CarePlanIn, DeliveryIn, PriceIn, ReadingIn, ReadingOut, Role, Rule, RuleIn,
                      Thresholds, ThresholdsIn)
-from .repo import Code, Link, StoredReading, User, new_code, utcnow
+from .repo import Code, Food, Link, StoredReading, User, new_code, utcnow
 from .services.validation import CheckedReading
 
 
@@ -189,18 +189,19 @@ class PostgresRepo:
                 c.execute("""insert into meals (patient_id, reading_id, food_item_id, description, portion, carbs_g, carbs_basis, source, eaten_at)
                              values (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                           (patient_id, rid, m.food_item_id, m.description, m.portion, m.carbs_g,
-                           "table" if m.food_item_id else "manual", src, m.eaten_at or entry.measured_at))
+                           "table" if m.food_item_id else "manual", m.source.value if m.source else src, m.eaten_at or entry.measured_at))
             if entry.exercise:
                 x = entry.exercise
                 c.execute("""insert into activities (patient_id, reading_id, type, duration_min, intensity, source, started_at)
                              values (%s,%s,%s,%s,%s,%s,%s)""",
-                          (patient_id, rid, x.type, x.duration_min, x.intensity, src, x.started_at or entry.measured_at))
+                          (patient_id, rid, x.type, x.duration_min, x.intensity, x.source.value if x.source else src, x.started_at or entry.measured_at))
             for i in entry.insulin:
                 c.execute("""insert into insulin_doses (patient_id, reading_id, kind, units, source, taken_at)
-                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, i.kind, i.units, src, i.taken_at or entry.measured_at))
+                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, i.kind, i.units, i.source.value if i.source else src, i.taken_at or entry.measured_at))
             if entry.notes:
                 c.execute("""insert into notes (patient_id, reading_id, text, is_medical, source, noted_at)
-                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, entry.notes.text, entry.notes.is_medical, src, entry.measured_at))
+                             values (%s,%s,%s,%s,%s,%s)""", (patient_id, rid, entry.notes.text, entry.notes.is_medical,
+                           entry.notes.source.value if entry.notes.source else src, entry.measured_at))
             for a in alerts:
                 c.execute("""insert into alerts (patient_id, reading_id, type, severity, evidence)
                              values (%s,%s,%s,%s,%s)""", (patient_id, rid, a.type, a.severity.value, json.dumps({"message": a.message})))
@@ -222,6 +223,17 @@ class PostgresRepo:
                             measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts)
             out.append(StoredReading(ro, patient_id, any(a.severity.value == "critical" for a in alerts)))
         return out
+
+    # ---------------- food table
+    def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:
+        """Used by tests and seed scripts."""
+        r = self._one("""insert into food_items (name_ar, name_en, standard_portion, carbs_g_per_portion)
+                         values (%s,%s,%s,%s) returning id""", (name_ar, name_en, portion, carbs_g))
+        return Food(r["id"], name_ar, name_en, portion, carbs_g)
+
+    def list_foods(self) -> list[Food]:
+        return [Food(r["id"], r["name_ar"], r["name_en"], r["standard_portion"], float(r["carbs_g_per_portion"]))
+                for r in self._all("select * from food_items order by name_en")]
 
     # ---------------- audit and notifications
     def audit(self, actor_id, action, entity, entity_id, details) -> None:
