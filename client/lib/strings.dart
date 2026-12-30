@@ -166,18 +166,18 @@ const texts = <String, List<String>>{
   'ai_title': ['الصوت والصورة بالذكاء الاصطناعي', 'Voice and photo with AI'],
   'ai_text': [
     'لملء القراءة عنك، يُرسل تسجيلك إلى Groq، ويُرسل نص ما قلته وصورة الجهاز إلى Google Gemini. '
-        'وعندما يفتح طبيبك تقريرًا، تُرسل أرقام قراءاتك ووجباتك وإنسولينك إلى Gemini لكتابة ملخص. '
+        'وعندما يفتح طبيبك تقريرًا أو يطلب نصائح، تُرسل أرقام قراءاتك ووجباتك وإنسولينك ورياضتك إلى Gemini لكتابة ملخص أو مسودة نصائح لا تصلك إلا بموافقة طبيبك. '
         'لا نرسل اسمك أو بريدك. تعمل هذه الخدمات خارج فلسطين، وقد تستخدم Google ما يصلها عبر الخطة المجانية لتحسين منتجاتها.\n\n'
         'هذه نسخة تجريبية: استخدم بيانات غير حقيقية فقط. يمكنك إيقاف ذلك في أي وقت من الصفحة الرئيسية، والكتابة متاحة دائمًا.',
     'To fill in a reading for you, your recording is sent to Groq, and the text of what you said and the photo of your meter are sent to Google Gemini. '
-        'When your physician opens a report, the numbers of your readings, meals and insulin are sent to Gemini to write a summary. '
+        'When your physician opens a report or asks for advice, your readings, meals, insulin and exercise are sent to Gemini to write a summary, or to draft advice that reaches you only if your physician approves it. '
         'We do not send your name or email. These services run outside Palestine, and Google may use what it receives on the free plan to improve its products.\n\n'
         'This is a test version: use invented data only. You can turn this off at any time on the home page, and typing always works.'
   ],
   'ai_agree': ['أوافق', 'I agree'],
   'ai_no': ['لا، سأكتب بنفسي', 'No, I will type'],
   'ai_switch': ['استخدام الذكاء الاصطناعي', 'Use AI services'],
-  'ai_switch_help': ['للصوت وصورة الجهاز وملخص تقرير الطبيب', "For voice, meter photos and your physician's report summary"],
+  'ai_switch_help': ['للصوت وصورة الجهاز، ولملخص التقرير ومسودات النصائح عند طبيبك', "For voice, meter photos, and your physician's report summary and advice drafts"],
   'voice_help': [
     'قل قيمة السكر ومتى قستها، وما أكلته، والإنسولين الذي أخذته، والرياضة.',
     'Say your glucose value and when you measured it, what you ate, the insulin you took and any exercise.'
@@ -333,7 +333,94 @@ const texts = <String, List<String>>{
   'r_illness_or_stress': ['ملاحظة عن مرض أو توتر', 'Note about illness or stress'],
   'nothing_before': ['لا شيء مسجل', 'Nothing recorded'],
 
+  // lifestyle advice
+  'advice': ['نصائح نمط الحياة', 'Lifestyle advice'],
+  'advice_help': [
+    'يقترح الذكاء الاصطناعي مسودات عن الطعام والرياضة والروتين اليومي من القراءات غير الطبيعية في آخر أسبوعين. '
+        'لا يرى المريض شيئًا حتى تعدّل النص وتوافق عليه. لا تتضمن المسودات الإنسولين أو الأدوية أو الكميات.',
+    'AI drafts advice on food, exercise and daily routine from the abnormal readings of the last 2 weeks. '
+        'The patient sees nothing until you have checked the text and approved it. Drafts never cover insulin, medicines or amounts.'
+  ],
+  'advice_draft': ['اقتراح مسودات', 'Draft advice'],
+  'advice_draft_again': ['استبدال المسودات', 'Replace the drafts'],
+  'advice_waiting': ['بانتظار قرارك', 'Waiting for your decision'],
+  'advice_sent': ['يراها المريض الآن', 'The patient sees now'],
+  'advice_food': ['الطعام', 'Food'],
+  'advice_exercise': ['الرياضة', 'Exercise'],
+  'advice_routine': ['الروتين اليومي', 'Daily routine'],
+  'advice_by_ai': ['مسودة من الذكاء الاصطناعي', 'AI draft'],
+  'advice_text': ['ما سيقرأه المريض', 'What the patient will read'],
+  'advice_because': ['القراءات التي بُنيت عليها', 'Readings behind it'],
+  'advice_approve': ['موافقة وإرسال', 'Approve and send'],
+  'advice_reject': ['رفض', 'Reject'],
+  'advice_withdraw': ['سحب', 'Withdraw'],
+  'advice_no_pattern': [
+    'لا يوجد نمط متكرر يكفي لنصيحة. القراءات مع مرض أو وجبة بلا إنسولين مسجّل لا تُحتسب.',
+    'No repeated pattern that supports advice. Readings with illness, or a meal without recorded insulin, are not counted.'
+  ],
+  'advice_no_consent': ['لم يوافق المريض على خدمات الذكاء الاصطناعي.', 'The patient has not agreed to AI services.'],
+  'advice_unavailable': ['لا توجد مسودات مناسبة الآن. حاول لاحقًا.', 'No suitable drafts right now. Try again later.'],
+  'my_advice': ['نصائح من طبيبك', 'Advice from your physician'],
+  'my_advice_note': ['لا تغيّر الإنسولين دون سؤال طبيبك.', 'Do not change your insulin without asking your physician.'],
+
+  // ICR and ISF
+  'therapy': ['ICR وISF', 'ICR and ISF'],
+  't_icr': ['نسبة الإنسولين إلى الكربوهيدرات (ICR)', 'Insulin-to-carb ratio (ICR)'],
+  't_isf': ['معامل حساسية الإنسولين (ISF)', 'Insulin sensitivity factor (ISF)'],
+  't_icr_unit': ['غ / وحدة', 'g / unit'],
+  't_isf_unit': ['mg/dL / وحدة', 'mg/dL / unit'],
+  't_icr_help': ['كم غرامًا من الكربوهيدرات تغطي وحدة واحدة من الإنسولين السريع', 'Grams of carbohydrate covered by 1 unit of rapid insulin'],
+  't_isf_help': ['كم تخفض وحدة واحدة من الإنسولين السريع السكر', 'How much 1 unit of rapid insulin lowers the glucose'],
+  't_current': ['القيم الحالية', 'Current values'],
+  't_history': ['كل القيم المعتمدة', 'All approved values'],
+  't_earlier': ['القيم السابقة', 'Earlier values'],
+  't_pending': ['بانتظار موافقتك', 'Pending your approval'],
+  't_pending_help': [
+    'اقتراح محسوب بقواعد ثابتة، وليس بالذكاء الاصطناعي. لا يتغير شيء ولا يرى المريض شيئًا حتى توافق.',
+    'Calculated with fixed rules, not by AI. Nothing changes and the patient sees nothing until you approve.'
+  ],
+  't_waiting': ['{a} اقتراحات ICR/ISF بانتظار موافقتك', '{a} ICR/ISF suggestions pending'],
+  't_more_insulin': ['قيمة أقل تعني إنسولينًا أكثر', 'A lower value means more insulin'],
+  't_less_insulin': ['قيمة أعلى تعني إنسولينًا أقل', 'A higher value means less insulin'],
+  't_why_meal': [
+    'من {a} وجبات طابقت جرعتها نسبة ICR الحالية: {b} انتهت بقراءة مرتفعة و{c} بقراءة منخفضة.',
+    'Of {a} meals with a dose that matched the current ICR, {b} ended high and {c} ended low.'
+  ],
+  't_why_correction': [
+    'من {a} جرعات تصحيح: {b} خفضت السكر أقل من المتوقع و{c} أكثر من المتوقع.',
+    'Of {a} correction doses, {b} lowered the glucose less than expected and {c} more than expected.'
+  ],
+  't_cases': ['كل الحالات التي فُحصت ({a})', 'Every case checked ({a})'],
+  't_r_meal_high': ['مرتفع بعد الأكل', 'High after the meal'],
+  't_r_meal_low': ['منخفض بعد الأكل', 'Low after the meal'],
+  't_r_meal_ok': ['ضمن الحدود', 'Within limits'],
+  't_r_correction_high': ['انخفاض أقل من المتوقع', 'Fell less than expected'],
+  't_r_correction_low': ['انخفاض أكثر من المتوقع', 'Fell more than expected'],
+  't_r_correction_ok': ['كما هو متوقع', 'As expected'],
+  't_rules_by': ['القواعد: {a}، {b}', 'Rules: {a}, {b}'],
+  't_value': ['القيمة التي سيراها المريض', 'Value the patient will see'],
+  't_note': ['ملاحظة عند الرفض (اختياري، لا يراها المريض)', 'Note if you reject (optional, not shown to the patient)'],
+  't_sure': ['تأكيد التغيير', 'Confirm the change'],
+  't_sure_help': ['سيرى المريض القيمة الجديدة فورًا مع اسمك.', 'The patient will see the new value at once, with your name.'],
+  't_yes': ['نعم، غيّرها', 'Yes, change it'],
+  't_ready': ['لا توجد اقتراحات بانتظارك.', 'No suggestions are waiting.'],
+  't_no_change': ['القراءات لا تدعم اقتراحًا الآن.', 'The readings do not support a suggestion right now.'],
+  't_rules_not_set': [
+    'الاقتراحات متوقفة حتى يعتمد الأطباء الشركاء القواعد. يمكنك إدخال القيم بنفسك.',
+    'Suggestions are off until the partner physicians approve the rules. You can still enter the values yourself.'
+  ],
+  't_values_not_set': ['أدخل القيم الأولى ليبدأ الفحص.', 'Enter the first values so that readings can be checked.'],
+  't_limits_not_set': ['حدّد حدود هذا المريض أولًا.', "Set this patient's limits first."],
+  'my_therapy': ['قيم ICR وISF المعتمدة', 'Your approved ICR and ISF'],
+  'my_therapy_help': [
+    'ICR: غرامات الكربوهيدرات التي تغطيها وحدة واحدة. ISF: كم mg/dL تخفض وحدة واحدة السكر.',
+    'ICR: grams of carbohydrate that 1 unit covers. ISF: how many mg/dL 1 unit lowers the glucose.'
+  ],
+
   // errors, by the code the server sends
+  'e_values_changed': ['تغيرت القيم في هذه الأثناء. افتح الصفحة من جديد.', 'The values were changed meanwhile. Open this page again.'],
+  'e_outside_range': ['القيمة خارج المدى الذي اعتمده الأطباء.', 'The value is outside the range the physicians approved.'],
+  'e_already_decided': ['تم البت في هذا أو استُبدل.', 'This was already decided or replaced.'],
   'e_network': ['تعذر الاتصال بالخادم. تحقق من الإنترنت.', 'The server could not be reached. Check your connection.'],
   'e_incomplete': ['أكمل المعلومات الناقصة أو احذفها.', 'Complete the missing details or remove them.'],
   'e_no_microphone': ['لا يمكن استخدام الميكروفون. اسمح به في الإعدادات.', 'The microphone cannot be used. Allow it in the settings.'],

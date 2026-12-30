@@ -20,6 +20,7 @@ class Settings:
     voice_prompt: str      # empty = the prompt in app/services/prompts.py
     meter_prompt: str
     summary_prompt: str
+    advice_prompt: str
     ai_timeout_s: float
     job_secret: str
     timezone: ZoneInfo
@@ -42,6 +43,7 @@ def load_settings() -> Settings:
         voice_prompt=os.getenv("VOICE_PROMPT", ""),
         meter_prompt=os.getenv("METER_PROMPT", ""),
         summary_prompt=os.getenv("SUMMARY_PROMPT", ""),
+        advice_prompt=os.getenv("ADVICE_PROMPT", ""),
         ai_timeout_s=float(os.getenv("AI_TIMEOUT_S") or 13),
         job_secret=os.getenv("JOB_SECRET", ""),
         timezone=ZoneInfo(os.getenv("APP_TIMEZONE", "Asia/Hebron")),

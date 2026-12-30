@@ -1,7 +1,7 @@
 """Data access.
 
 `Repo` is the interface used by the API. `MemoryRepo` keeps everything in memory (tests and
-local demo); `PostgresRepo` (pg_repo.py) stores data in Supabase PostgreSQL (supabase/migrations/0001_init.sql).
+local demo); `PostgresRepo` (pg_repo.py) stores data in Supabase PostgreSQL (supabase/migrations).
 The backend checks permissions itself (FR-04); row-level security in the database is the
 second line of defence for any direct access with a user's token (NFR-06).
 """
@@ -14,11 +14,14 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Protocol
 from uuid import UUID, uuid4
 
-from .models import (CarePlanIn, Context, DeliveryIn, PriceIn, RangeFlag, ReadingIn, ReadingOut, Role,
-                     Rule, RuleIn, Source, Thresholds, ThresholdsIn, Unit, AlertOut)
+from .models import (Advice, AdviceDraft, CarePlanIn, Context, DeliveryIn, PriceIn, RangeFlag, ReadingIn, ReadingOut, Role,
+                     Rule, RuleIn, Source, Suggestion, SuggestionDraft, Therapy, TherapyIn, Thresholds, ThresholdsIn, Unit, AlertOut)
 from .services.validation import CheckedReading
 
 CODE_ALPHABET = "".join(c for c in string.ascii_uppercase + string.digits if c not in "O0I1")  # easy to read aloud
+
+
+SUGGESTION_LIFETIME = timedelta(days=14)  # SRS Appendix B
 
 
 def new_code() -> str:
@@ -125,6 +128,32 @@ class Repo(Protocol):
     def overview(self, patient_ids: list[UUID], since: datetime) -> dict[UUID, "Overview"]: ...
     def saved_report(self, patient_id: UUID, start: date, end: date, language: str) -> Optional[tuple[list, Optional[str]]]: ...
     def save_report(self, patient_id: UUID, start: date, end: date, language: str, rows: list, summary: str) -> None: ...
+    def add_drafts(self, patient_id: UUID, physician_id: UUID, drafts: list[AdviceDraft]) -> None:
+        """Replaces the drafts that still wait for a decision."""
+        ...
+    def list_advice(self, patient_id: UUID, physician_id: UUID, statuses: tuple[str, ...]) -> list[Advice]: ...
+    def decide_advice(self, advice_id: UUID, patient_id: UUID, physician_id: UUID, old: str, new: str,
+                      message: Optional[str]) -> Optional[Advice]:
+        """None if there is no such advice in the status `old`, so that it is decided only once."""
+        ...
+    def therapy(self, patient_id: UUID) -> list[Therapy]:
+        """Every version of ICR and ISF, newest first."""
+        ...
+    def save_therapy(self, patient_id: UUID, physician_id: UUID, t: TherapyIn) -> Optional[Therapy]:
+        """A new version. Pending suggestions for a changed value are superseded. None if `t.version` is not the newest."""
+        ...
+    def pending_suggestions(self, patient_ids: list[UUID]) -> list[Suggestion]:
+        """Expires those older than 14 days first."""
+        ...
+    def last_rejections(self, patient_id: UUID) -> dict[str, datetime]: ...
+    def add_suggestion(self, patient_id: UUID, draft: SuggestionDraft) -> bool:
+        """False if one is already pending for this parameter (FR-SUG-001)."""
+        ...
+    def decide_suggestion(self, suggestion_id: UUID, patient_id: UUID, physician_id: UUID, value: Optional[float],
+                          note: Optional[str]) -> Optional[Suggestion]:
+        """A value approves and creates a new therapy version, None rejects. Returns None if it is no longer pending."""
+        ...
+    def cancel_suggestions(self, patient_id: UUID) -> None: ...
     def list_foods(self) -> list[Food]: ...
     def audit(self, actor_id: Optional[UUID], action: str, entity: str, entity_id: Optional[str], details: dict) -> None: ...
     def notify(self, user_id: UUID, type_: str, payload: dict) -> None: ...
@@ -148,6 +177,9 @@ class MemoryRepo:
         self.audit_log: list[dict] = []
         self.notifications: list[dict] = []
         self.reports: dict[tuple, tuple[list, Optional[str]]] = {}
+        self.advice: list[Advice] = []
+        self.therapies: dict[UUID, list[Therapy]] = {}
+        self.suggestions: list[Suggestion] = []
 
     # users
     def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
@@ -278,6 +310,72 @@ class MemoryRepo:
 
     def save_report(self, patient_id, start, end, language, rows, summary) -> None:
         self.reports[(patient_id, start, end, language)] = (rows, summary)
+
+    # lifestyle advice
+    def add_drafts(self, patient_id, physician_id, drafts) -> None:
+        for a in self.list_advice(patient_id, physician_id, ("draft",)):
+            a.status = "superseded"
+        self.advice += [Advice(**d.model_dump(), id=uuid4(), patient_id=patient_id, physician_id=physician_id, created_at=utcnow())
+                        for d in drafts]
+
+    def list_advice(self, patient_id, physician_id, statuses) -> list[Advice]:
+        return [a for a in self.advice if a.patient_id == patient_id and a.physician_id == physician_id and a.status in statuses]
+
+    def decide_advice(self, advice_id, patient_id, physician_id, old, new, message) -> Optional[Advice]:
+        for a in self.list_advice(patient_id, physician_id, (old,)):
+            if a.id == advice_id:
+                a.status, a.message, a.decided_at = new, message or a.message, utcnow()
+                return a
+        return None
+
+    # ICR / ISF
+    def therapy(self, patient_id) -> list[Therapy]:
+        return self.therapies.get(patient_id, [])[::-1]
+
+    def _new_therapy(self, patient_id, physician_id, icr, isf) -> Therapy:
+        versions = self.therapies.setdefault(patient_id, [])
+        versions.append(Therapy(version=len(versions) + 1, icr=icr, isf=isf, physician_name=self.users[physician_id].name, approved_at=utcnow()))
+        return versions[-1]
+
+    def save_therapy(self, patient_id, physician_id, t) -> Optional[Therapy]:
+        old = next(iter(self.therapy(patient_id)), None)
+        if t.version != (old.version if old else 0):
+            return None
+        for s in self.pending_suggestions([patient_id]):
+            if getattr(t, s.parameter) != s.current_value:
+                s.status = "superseded"
+        return self._new_therapy(patient_id, physician_id, t.icr, t.isf)
+
+    def pending_suggestions(self, patient_ids) -> list[Suggestion]:
+        found = [s for s in self.suggestions if s.patient_id in patient_ids and s.status == "pending_approval"]
+        for s in found:
+            if s.created_at < utcnow() - SUGGESTION_LIFETIME:
+                s.status = "expired"
+        return [s for s in found if s.status == "pending_approval"]
+
+    def last_rejections(self, patient_id) -> dict[str, datetime]:
+        return {s.parameter: s.reviewed_at for s in sorted((s for s in self.suggestions if s.patient_id == patient_id and s.status == "rejected"),
+                                                           key=lambda s: s.reviewed_at)}
+
+    def add_suggestion(self, patient_id, draft) -> bool:
+        if any(s.parameter == draft.parameter for s in self.pending_suggestions([patient_id])):
+            return False
+        self.suggestions.append(Suggestion(**draft.model_dump(), id=uuid4(), patient_id=patient_id, created_at=utcnow()))
+        return True
+
+    def decide_suggestion(self, suggestion_id, patient_id, physician_id, value, note) -> Optional[Suggestion]:
+        s = next((s for s in self.pending_suggestions([patient_id]) if s.id == suggestion_id), None)
+        if s is None:
+            return None
+        s.status, s.approved_value, s.note, s.reviewed_at = "rejected" if value is None else "approved", value, note, utcnow()
+        if value is not None:
+            now = self.therapy(patient_id)[0]
+            self._new_therapy(patient_id, physician_id, **{"icr": now.icr, "isf": now.isf, s.parameter: value})
+        return s
+
+    def cancel_suggestions(self, patient_id) -> None:
+        for s in self.pending_suggestions([patient_id]):
+            s.status = "cancelled"
 
     # food table
     def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:

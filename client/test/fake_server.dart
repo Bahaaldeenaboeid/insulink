@@ -67,6 +67,10 @@ class FakeServer {
   List<Map<String, dynamic>> patients = [], patientReadings = [], rules = [];
   Map<String, dynamic>? limits;
   Map<String, dynamic>? report;
+  List<Map<String, dynamic>> advice = [], newDrafts = [], myAdvice = [];
+  String draftStatus = 'ready';
+  List<Map<String, dynamic>> therapy = [], suggestions = []; // newest first
+  String checkStatus = 'no_change';
   final uploads = <String, String>{}; // path -> body of the upload
   List<Map<String, dynamic>> today = [];
   final posted = <String, List<Map<String, dynamic>>>{};
@@ -121,6 +125,41 @@ class FakeServer {
       reject401Once = false;
       return error(401, 'invalid_token');
     }
+    if (path.startsWith('/api/v1/patients/') && (path.endsWith('/therapy') || path.contains('/suggestions/'))) {
+      void add(Object? icr, Object? isf) => therapy.insert(0, {
+            'version': therapy.length + 1, 'icr': icr, 'isf': isf, 'physician_name': 'Dr. A', 'approved_at': DateTime.now().toUtc().toIso8601String()
+          });
+      if (path.endsWith('/check')) return json({'status': checkStatus});
+      if (r.method == 'GET') return json({'history': therapy, 'suggestions': suggestions, 'ranges': null});
+      if (r.method == 'PUT') {
+        if (body['version'] != therapy.length) return error(409, 'values_changed');
+        add(body['icr'], body['isf']);
+        return json(therapy.first);
+      }
+      final x = suggestions.removeAt(0), now = {...therapy.first};
+      if (body['action'] == 'approve') {
+        now[x['parameter']] = body['value'];
+        add(now['icr'], now['isf']);
+      }
+      return json(x);
+    }
+    if (path.startsWith('/api/v1/patients/') && path.contains('/advice')) {
+      if (path.endsWith('/drafts')) {
+        advice = [...advice.where((a) => a['status'] == 'approved'), ...newDrafts];
+        return json({'status': draftStatus});
+      }
+      if (path.endsWith('/decision')) {
+        final a = advice.where((a) => a['id'] == path.split('/')[6]).firstOrNull;
+        if (a == null) return error(409, 'already_decided');
+        if (body['decision'] == 'approve') {
+          a.addAll({'status': 'approved', 'message': body['message'], 'decided_at': DateTime.now().toUtc().toIso8601String()});
+        } else {
+          advice.remove(a);
+        }
+        return json(a);
+      }
+      return http.Response.bytes(utf8.encode(jsonEncode(advice)), 200);
+    }
     if (path.startsWith('/api/v1/patients/')) {
       switch (path.split('/').skip(5).join('/')) {
         case 'readings':
@@ -158,6 +197,10 @@ class FakeServer {
       case '/me/profile':
         profile = true;
         return json({'id': 'u'}, 201);
+      case '/me/therapy-settings':
+        return json({'current': therapy.firstOrNull, 'history': therapy.skip(1).toList()});
+      case '/me/advice':
+        return http.Response.bytes(utf8.encode(jsonEncode(myAdvice)), 200);
       case '/me/care-plan':
         return json({'care_plan': linked ? {...plan, 'price_accepted': true} : null, 'physician_name': linked ? 'Dr. A' : null});
       case '/links/preview':

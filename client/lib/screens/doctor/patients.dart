@@ -147,6 +147,7 @@ class _PatientsScreenState extends State<PatientsScreen> {
                                   ? s('no_entries')
                                   : s('last_entry', {'a': '${fmtDay(context, p.lastEntry!)} · ${fmtTime(context, p.lastEntry!)}'})),
                           if (p.openAlerts > 0) Text(s('to_review', {'a': '${p.openAlerts}'})),
+                          if (p.pending > 0) Text(s('t_waiting', {'a': '${p.pending}'})),
                           if (p.endsSoon)
                             Row(spacing: 4, children: [
                               Icon(Icons.event_busy, size: 18, color: red),

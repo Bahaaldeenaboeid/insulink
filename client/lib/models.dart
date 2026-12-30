@@ -183,13 +183,14 @@ class DoctorPatient {
         status = j['status'],
         attention = j['attention'],
         openAlerts = j['open_alerts'] ?? 0,
+        pending = j['pending_suggestions'] ?? 0,
         lastEntry = _time(j['last_entry_at']),
         code = j['code'],
         plan = CarePlan.fromJson(j);
 
   final String linkId, name, status;
   final String? id, attention, code;
-  final int openAlerts;
+  final int openAlerts, pending;
   final DateTime? lastEntry;
   final CarePlan plan;
 
@@ -282,4 +283,101 @@ class Report {
   final List<ReportRow> rows;
   final String? summary;
   final String summaryStatus;
+}
+
+/// An abnormal reading behind a draft.
+class AdviceEvidence {
+  AdviceEvidence.fromJson(Map<String, dynamic> j)
+      : at = _time(j['measured_at'])!,
+        value = j['range_flag'] == 'above_range' ? 'HI' : (j['range_flag'] == 'below_range' ? 'LO' : plain(j['value_mgdl'])),
+        low = j['direction'] == 'low';
+  final DateTime at;
+  final String value;
+  final bool low;
+}
+
+/// Lifestyle advice on the physician dashboard. [message] is null until the physician approves it.
+class Advice {
+  Advice.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        category = j['category'],
+        draft = j['draft'],
+        message = j['message'],
+        decidedAt = _time(j['decided_at']),
+        evidence = [for (final e in j['evidence']) AdviceEvidence.fromJson(e)];
+  final String id, category, draft;
+  final String? message;
+  final DateTime? decidedAt;
+  final List<AdviceEvidence> evidence;
+}
+
+/// Approved advice, as the patient gets it.
+class MyAdvice {
+  MyAdvice.fromJson(Map<String, dynamic> j)
+      : category = j['category'],
+        message = j['message'],
+        physician = j['physician_name'],
+        at = _time(j['approved_at'])!;
+  final String category, message, physician;
+  final DateTime at;
+}
+
+/// One version of ICR and ISF, set or approved by a physician (FR-21).
+class Therapy {
+  Therapy.fromJson(Map<String, dynamic> j)
+      : version = j['version'] ?? 0,
+        icr = _num(j['icr']),
+        isf = _num(j['isf']),
+        physician = j['physician_name'] ?? j['approved_by'],
+        at = _time(j['approved_at'])!;
+  final int version;
+  final double? icr, isf;
+  final String physician;
+  final DateTime at;
+}
+
+/// What the physician sees: every version, newest first, and the suggestions waiting for a decision.
+class PatientTherapy {
+  PatientTherapy.fromJson(Map<String, dynamic> j)
+      : history = [for (final t in j['history']) Therapy.fromJson(t)],
+        suggestions = [for (final s in j['suggestions']) Suggestion.fromJson(s)],
+        _ranges = j['ranges'];
+  final List<Therapy> history;
+  final List<Suggestion> suggestions;
+  final Map<String, dynamic>? _ranges;
+
+  (double, double)? range(String parameter) => switch (_ranges?[parameter]) { [num a, num b] => (a.toDouble(), b.toDouble()), _ => null };
+}
+
+/// One meal or correction dose behind a suggestion, with the reading after it.
+class TherapyCase {
+  TherapyCase.fromJson(Map<String, dynamic> j)
+      : at = _time(j['measured_at'])!,
+        value = j['range_flag'] == 'above_range' ? 'HI' : (j['range_flag'] == 'below_range' ? 'LO' : plain(j['value_mgdl'])),
+        result = j['result'],
+        carbs = _num(j['carbs_g']),
+        units = _num(j['units'])!,
+        before = _num(j['before_mgdl']);
+  final DateTime at;
+  final String value, result;
+  final double units;
+  final double? carbs, before;
+}
+
+/// Pending approval. Exists only on the physician dashboard (BR-02).
+class Suggestion {
+  Suggestion.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        parameter = j['parameter'],
+        current = _num(j['current_value'])!,
+        proposed = _num(j['proposed_value'])!,
+        high = j['evidence']['high'],
+        low = j['evidence']['low'],
+        rulesBy = j['evidence']['rules_by'],
+        rulesOn = j['evidence']['rules_on'],
+        cases = [for (final c in j['evidence']['cases']) TherapyCase.fromJson(c)];
+  final String id, parameter, rulesBy, rulesOn;
+  final double current, proposed;
+  final int high, low;
+  final List<TherapyCase> cases;
 }

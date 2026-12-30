@@ -17,7 +17,7 @@ import secrets
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from dotenv import dotenv_values
 
@@ -37,9 +37,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import deps  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import CarePlanIn, Role, RuleIn, ThresholdsIn  # noqa: E402
+from app.models import CarePlanIn, Role, RuleIn, TherapyIn, ThresholdsIn  # noqa: E402
 from app.repo import Link, MemoryRepo  # noqa: E402
 from app.services.ai_client import GroqGeminiServices  # noqa: E402
+from app.services.therapy import Rules  # noqa: E402
 
 PORT = int(os.getenv("PORT", "8000"))
 DEMO_DOCTOR = ("doctor@demo.test", "demo-doctor")  # work only on this local demo server
@@ -91,6 +92,15 @@ class DemoAI(GroqGeminiServices):
         if self.gemini_key:
             return await super().summarize(prompt, text, schema)
         d = json.loads(text)
+        if "advice" in schema["properties"]:
+            active = [r["no"] for r in d["abnormal_readings"] if r["type"] == "low" and any(e["what"] == "exercise" for e in r["recorded_before"])]
+            ate = [r["no"] for r in d["abnormal_readings"] if r["type"] == "high" and r["recorded_before"]]
+            ar = "Arabic" in prompt
+            return json.dumps({"advice": [
+                {"category": "exercise", "readings": active, "text": "DEMO: تناول وجبة خفيفة قبل الرياضة، وافحص السكر بعدها." if ar else
+                 "DEMO: Have a snack before exercise, and check your glucose afterwards."},
+                {"category": "food", "readings": ate, "text": "DEMO: جرّب حصة أصغر من الأرز أو الخبز على الغداء، وأضف السلطة." if ar else
+                 "DEMO: Try a smaller portion of rice or bread at lunch, and add a salad."}]})
         return json.dumps({"summary": (
             f"DEMO (بدون مفتاح Gemini): {d['abnormal_readings']} قراءات غير طبيعية من {d['readings_in_period']}." if "Arabic" in prompt else
             f"DEMO text (no Gemini key): {d['abnormal_readings']} of {d['readings_in_period']} readings were abnormal, "
@@ -100,6 +110,13 @@ class DemoAI(GroqGeminiServices):
 _s = deps.get_settings()
 demo_ai = DemoAI(_s.groq_api_key, _s.gemini_api_key, _s.groq_stt_model, _s.gemini_extract_model, summary_model=_s.gemini_summary_model)
 app.dependency_overrides[deps.get_ai] = lambda: demo_ai
+
+
+# Invented numbers so that the approval screen can be shown. Not medical: the real rules are in app/therapy_rules.json.
+_demo = {"min_value": 5, "max_value": 100, "days": 21, "min_cases": 5, "check_from_hours": 1, "check_to_hours": 4, "margin_percent": 20,
+         "share_percent": 55, "max_lows": 10, "step_percent": 10}
+demo_rules = Rules.model_validate({"approved_by": "DEMO numbers, not medical", "approved_on": "2026-01-01", "icr": _demo, "isf": _demo})
+app.dependency_overrides[deps.get_rules] = lambda: demo_rules
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -173,12 +190,16 @@ def fill_with_invented_data() -> None:
                 body["meals"] = [{"description": rng.choice(["Maqluba", "Musakhan", "Lentil soup"]), "carbs_g": rng.randrange(45, 90, 5),
                                   "eaten_at": (at - timedelta(minutes=90)).isoformat()}]
                 if rng.random() < 0.8:
-                    body["insulin"] = [{"kind": "rapid", "units": rng.randrange(4, 9), "taken_at": (at - timedelta(minutes=95)).isoformat()}]
+                    units = round(body["meals"][0]["carbs_g"] / 10)  # the demo ICR
+                    body["insulin"] = [{"kind": "rapid", "units": units, "taken_at": (at - timedelta(minutes=95)).isoformat()}]
             if day in (2, 5) and context == "bedtime":
                 body |= {"value": 58, "exercise": {"type": "Football", "duration_min": 60, "started_at": (at - timedelta(hours=3)).isoformat()}}
             if day == 3 and context == "post_meal":
                 body |= {"value": 290, "notes": {"text": "Fever since the morning", "is_medical": True}}
             post("/entries/readings", body)
+    patient = api.get("/api/v1/me").json()["id"]
+    first = repo.save_therapy(UUID(patient), doctor.id, TherapyIn(icr=10, isf=50, version=0))
+    first.approved_at = now - timedelta(days=29)  # as if set before the invented readings
 
 
 if __name__ == "__main__":

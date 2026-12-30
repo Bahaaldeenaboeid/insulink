@@ -1,0 +1,14 @@
+{
+  "approved_by": null,
+  "approved_on": null,
+  "icr": {
+    "min_value": null, "max_value": null, "days": null, "min_cases": null,
+    "check_from_hours": null, "check_to_hours": null, "margin_percent": null,
+    "share_percent": null, "max_lows": null, "step_percent": null
+  },
+  "isf": {
+    "min_value": null, "max_value": null, "days": null, "min_cases": null,
+    "check_from_hours": null, "check_to_hours": null, "margin_percent": null,
+    "share_percent": null, "max_lows": null, "step_percent": null
+  }
+}

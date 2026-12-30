@@ -17,5 +17,5 @@ class Config {
   static String get apiUrl => _api.isNotEmpty ? _api : _local;
   static String get authUrl => _auth.isNotEmpty ? _auth : _local;
 
-  static const consentVersion = '1.0';
+  static const consentVersion = '1.1';
 }

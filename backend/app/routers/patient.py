@@ -93,6 +93,7 @@ def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo 
     if link.price:
         link.price_accepted_at = now
     repo.update_link(link)
+    repo.cancel_suggestions(user.id)  # from an earlier care period
     repo.use_code(code, user.id)
     repo.audit(user.id, "care_link.join", "care_links", str(link.id), {"consent_id": str(consent_id)})
     repo.notify(link.physician_id, "patient_joined", {"link_id": str(link.id), "patient_id": str(user.id)})
@@ -108,3 +109,22 @@ def my_care_plan(user: User = Depends(patient_user), repo: Repo = Depends(get_re
     nxt = delivery.next_delivery_time(link.delivery, utcnow(), s.timezone)
     return {"care_plan": plan_out(link).model_dump(mode="json"), "physician_name": physician.name if physician else None,
             "next_delivery": nxt.isoformat() if nxt else None}
+
+
+@router.get("/me/advice")
+def my_advice(user: User = Depends(patient_user), repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> list[dict]:
+    """Only advice the current physician approved, in the physician's words. Drafts never leave the dashboard."""
+    link = repo.active_link_of_patient(user.id, datetime.now(s.timezone).date())
+    if link is None:
+        return []
+    physician = repo.get_user(link.physician_id)
+    items = repo.list_advice(user.id, link.physician_id, ("approved",))
+    return [{"id": str(a.id), "category": a.category, "message": a.message, "physician_name": physician.name if physician else "",
+             "approved_at": a.decided_at.isoformat()} for a in sorted(items, key=lambda a: a.decided_at, reverse=True)]
+
+
+@router.get("/me/therapy-settings")
+def my_therapy(user: User = Depends(patient_user), repo: Repo = Depends(get_repo)) -> dict:
+    """FR-21: only values a physician set or approved. Suggestions are never mentioned here (NFR-08)."""
+    history = [{"icr": t.icr, "isf": t.isf, "approved_by": t.physician_name, "approved_at": t.approved_at.isoformat()} for t in repo.therapy(user.id)]
+    return {"current": history[0] if history else None, "history": history[1:]}

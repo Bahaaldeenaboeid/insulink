@@ -14,9 +14,9 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
-from .models import (AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
-                     Role, Rule, RuleIn, Thresholds, ThresholdsIn)
-from .repo import Code, EntryInfo, Food, Link, Overview, StoredReading, User, new_code, utcnow
+from .models import (Advice, AdviceDraft, AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
+                     Role, Rule, RuleIn, Suggestion, SuggestionDraft, Therapy, TherapyIn, Thresholds, ThresholdsIn)
+from .repo import SUGGESTION_LIFETIME, Code, EntryInfo, Food, Link, Overview, StoredReading, User, new_code, utcnow
 from .services.validation import CheckedReading
 
 
@@ -286,6 +286,89 @@ class PostgresRepo:
     def save_report(self, patient_id: UUID, start: date, end: date, language: str, rows: list, summary: str) -> None:
         self._exec("insert into reports (patient_id, period_from, period_to, language, rows, summary) values (%s,%s,%s,%s,%s,%s)",
                    (patient_id, start, end, language, json.dumps(rows), summary))
+
+    # ---------------- lifestyle advice
+    def add_drafts(self, patient_id: UUID, physician_id: UUID, drafts: list[AdviceDraft]) -> None:
+        with self._conn() as c, c.transaction():
+            c.execute("update advice set status='superseded' where patient_id=%s and physician_id=%s and status='draft'",
+                      (patient_id, physician_id))
+            for d in drafts:
+                c.execute("insert into advice (patient_id, physician_id, category, draft, evidence) values (%s,%s,%s,%s,%s)",
+                          (patient_id, physician_id, d.category, d.draft, json.dumps([e.model_dump(mode="json") for e in d.evidence])))
+
+    def list_advice(self, patient_id: UUID, physician_id: UUID, statuses: tuple[str, ...]) -> list[Advice]:
+        return [Advice(**r) for r in self._all(
+            "select * from advice where patient_id=%s and physician_id=%s and status = any(%s) order by created_at, id",
+            (patient_id, physician_id, list(statuses)))]
+
+    def decide_advice(self, advice_id: UUID, patient_id: UUID, physician_id: UUID, old: str, new: str,
+                      message: Optional[str]) -> Optional[Advice]:
+        r = self._one("""update advice set status=%s, message=coalesce(%s, message), decided_at=now()
+                         where id=%s and patient_id=%s and physician_id=%s and status=%s returning *""",
+                      (new, message, advice_id, patient_id, physician_id, old))
+        return Advice(**r) if r else None
+
+    # ---------------- ICR / ISF
+    def therapy(self, patient_id: UUID) -> list[Therapy]:
+        return [Therapy(**r) for r in self._all(
+            """select t.version, t.icr, t.isf, d.full_name as physician_name, t.effective_from as approved_at
+               from therapy_settings t join physicians d on d.user_id = t.approved_by where t.patient_id=%s order by t.version desc""", (patient_id,))]
+
+    @staticmethod
+    def _lock_therapy(c: psycopg.Connection, patient_id: UUID) -> dict:
+        """The newest version. Other changes for this patient wait until the transaction ends."""
+        c.execute("select 1 from patients where user_id=%s for update", (patient_id,))
+        return (c.execute("select version, icr, isf from therapy_settings where patient_id=%s order by version desc limit 1", (patient_id,)).fetchone()
+                or {"version": 0, "icr": None, "isf": None})
+
+    @staticmethod
+    def _new_therapy(c: psycopg.Connection, patient_id: UUID, physician_id: UUID, version: int, icr, isf, suggestion_id: Optional[UUID] = None) -> None:
+        c.execute("insert into therapy_settings (patient_id, icr, isf, version, approved_by, suggestion_id) values (%s,%s,%s,%s,%s,%s)",
+                  (patient_id, icr, isf, version, physician_id, suggestion_id))
+
+    def save_therapy(self, patient_id: UUID, physician_id: UUID, t: TherapyIn) -> Optional[Therapy]:
+        with self._conn() as c, c.transaction():
+            old = self._lock_therapy(c, patient_id)
+            if old["version"] != t.version:
+                return None
+            for name in ("icr", "isf"):
+                c.execute("""update suggestions set status='superseded', updated_at=now() where patient_id=%s and parameter=%s
+                             and status='pending_approval' and current_value is distinct from %s::numeric""", (patient_id, name, getattr(t, name)))
+            self._new_therapy(c, patient_id, physician_id, t.version + 1, t.icr, t.isf)
+        return self.therapy(patient_id)[0]
+
+    def pending_suggestions(self, patient_ids: list[UUID]) -> list[Suggestion]:
+        self._exec("""update suggestions set status='expired', updated_at=now()
+                      where patient_id = any(%s) and status='pending_approval' and created_at < %s""", (patient_ids, utcnow() - SUGGESTION_LIFETIME))
+        return [Suggestion(**r) for r in self._all(
+            "select * from suggestions where patient_id = any(%s) and status='pending_approval' order by parameter", (patient_ids,))]
+
+    def last_rejections(self, patient_id: UUID) -> dict[str, datetime]:
+        return {r["parameter"]: r["at"] for r in self._all(
+            "select parameter, max(reviewed_at) as at from suggestions where patient_id=%s and status='rejected' group by parameter", (patient_id,))}
+
+    def add_suggestion(self, patient_id: UUID, draft: SuggestionDraft) -> bool:
+        return self._one("""insert into suggestions (patient_id, parameter, current_value, proposed_value, evidence) values (%s,%s,%s,%s,%s)
+                            on conflict (patient_id, parameter) where status = 'pending_approval' do nothing returning id""",
+                         (patient_id, draft.parameter, draft.current_value, draft.proposed_value, draft.evidence.model_dump_json())) is not None
+
+    def decide_suggestion(self, suggestion_id: UUID, patient_id: UUID, physician_id: UUID, value: Optional[float],
+                          note: Optional[str]) -> Optional[Suggestion]:
+        with self._conn() as c, c.transaction():
+            now = self._lock_therapy(c, patient_id)
+            r = c.execute("""update suggestions set status=%s, approved_value=%s, note=%s, reviewed_by=%s, reviewed_at=now(), updated_at=now()
+                             where id=%s and patient_id=%s and status='pending_approval' and created_at >= %s returning *""",
+                          ("rejected" if value is None else "approved", value, note, physician_id, suggestion_id, patient_id,
+                           utcnow() - SUGGESTION_LIFETIME)).fetchone()
+            if r is None:
+                return None
+            if value is not None:
+                new = {"icr": now["icr"], "isf": now["isf"], r["parameter"]: value}
+                self._new_therapy(c, patient_id, physician_id, now["version"] + 1, new["icr"], new["isf"], suggestion_id)
+        return Suggestion(**r)
+
+    def cancel_suggestions(self, patient_id: UUID) -> None:
+        self._exec("update suggestions set status='cancelled', updated_at=now() where patient_id=%s and status='pending_approval'", (patient_id,))
 
     # ---------------- food table
     def add_food(self, name_ar: str, name_en: str, portion: str, carbs_g: float) -> Food:

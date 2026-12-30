@@ -21,7 +21,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _started = false;
   String? _error;
-  ({Reading? last, CarePlan? plan})? _data;
+  ({Reading? last, CarePlan? plan, List<MyAdvice> advice, List<Therapy> therapy})? _data;
 
   @override
   void didChangeDependencies() {
@@ -37,11 +37,12 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final now = DateTime.now();
       final plan = api.carePlan()..ignore(); // its error is handled where it is awaited
+      final advice = api.myAdvice()..ignore(), therapy = api.myTherapy()..ignore();
       Reading? last;
       for (final day in [now, DateTime(now.year, now.month, now.day - 1)]) {
         last ??= (await api.timeline(day)).expand((h) => h).lastOrNull;
       }
-      final data = (last: last, plan: await plan);
+      final data = (last: last, plan: await plan, advice: await advice, therapy: await therapy);
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -126,6 +127,45 @@ class _HomeScreenState extends State<HomeScreen> {
                           label: Text(s('photo'))),
                     ),
                   ]),
+                  if (data.therapy.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                          Text(s('my_therapy'), style: titles),
+                          TherapyLine(data.therapy.first, large: true),
+                          Text(s('my_therapy_help'), style: Theme.of(context).textTheme.bodySmall),
+                          Text(s('my_advice_note'), style: Theme.of(context).textTheme.bodySmall),
+                          if (data.therapy.length > 1)
+                            ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                              title: Text(s('t_earlier')),
+                              children: [
+                                for (final h in data.therapy.skip(1))
+                                  Padding(padding: const EdgeInsets.only(bottom: 8), child: TherapyLine(h)),
+                              ],
+                            ),
+                        ]),
+                      ),
+                    ),
+                  if (data.advice.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                          Text(s('my_advice'), style: titles),
+                          for (final a in data.advice)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(adviceIcon(a.category)),
+                              title: Text(a.message),
+                              subtitle: Text('${a.physician} · ${fmtDay(context, a.at)}'),
+                            ),
+                          Text(s('my_advice_note'), style: Theme.of(context).textTheme.bodySmall),
+                        ]),
+                      ),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () => _open(const TimelineScreen()),
                     icon: const Icon(Icons.view_timeline_outlined),

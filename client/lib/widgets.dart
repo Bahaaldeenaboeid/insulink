@@ -61,8 +61,9 @@ class Failed extends StatelessWidget {
 
 /// A button that cannot be pressed twice while its action runs. If it fails, the reason appears above it.
 class ActionButton extends StatefulWidget {
-  const ActionButton({super.key, required this.label, required this.onPressed});
+  const ActionButton({super.key, required this.label, required this.onPressed, this.outlined = false});
   final String label;
+  final bool outlined;
   final Future<void> Function()? onPressed;
   @override
   State<ActionButton> createState() => _ActionButtonState();
@@ -98,7 +99,7 @@ class _ActionButtonState extends State<ActionButton> {
             Expanded(child: Text(S.of(context).error(code), style: TextStyle(color: red))),
           ]),
         ),
-      FilledButton(
+      (widget.outlined ? OutlinedButton.new : FilledButton.new)(
         onPressed: _busy || widget.onPressed == null ? null : _run,
         child: _busy
             ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
@@ -179,6 +180,28 @@ class GlucoseValue extends StatelessWidget {
         textDirection: TextDirection.ltr,
       ),
       if (reading.status case final s?) StatusBadge(s),
+    ]);
+  }
+}
+
+IconData adviceIcon(String category) => switch (category) {
+      'food' => Icons.restaurant,
+      'exercise' => Icons.directions_walk,
+      _ => Icons.event_repeat,
+    };
+
+/// "ICR 10 · ISF 50", who approved it and when.
+class TherapyLine extends StatelessWidget {
+  const TherapyLine(this.therapy, {super.key, this.large = false});
+  final Therapy therapy;
+  final bool large;
+  @override
+  Widget build(BuildContext context) {
+    final t = therapy, text = Theme.of(context).textTheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(ltr([if (t.icr != null) 'ICR ${plain(t.icr!)}', if (t.isf != null) 'ISF ${plain(t.isf!)}'].join(' · ')),
+          style: large ? text.headlineSmall : text.titleMedium),
+      Text('${t.physician} · ${fmtDay(context, t.at)}'),
     ]);
   }
 }

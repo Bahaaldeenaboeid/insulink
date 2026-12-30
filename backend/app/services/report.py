@@ -37,7 +37,7 @@ def is_low(r: ReadingOut) -> bool:
     return r.value_mgdl < EXTREME_LOW or any(" below " in a.message for a in r.alerts)
 
 
-def _events(readings: list[ReadingOut]) -> list[ReportEvent]:
+def events_of(readings: list[ReadingOut]) -> list[ReportEvent]:
     out = []
     for r in readings:
         for m in r.meals:
@@ -69,7 +69,7 @@ def _reasons(low: bool, events: list[ReportEvent]) -> list[str]:
 
 def build(readings: list[ReadingOut], start: datetime) -> tuple[list[ReportRow], ReportStats]:
     """`readings` also holds the day before `start`, only to find events."""
-    events = _events(readings)
+    events = events_of(readings)
     period = [r for r in readings if r.measured_at >= start]
     rows = []
     for r in sorted(period, key=lambda x: x.measured_at, reverse=True):

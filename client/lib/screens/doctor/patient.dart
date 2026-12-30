@@ -7,11 +7,13 @@ import '../../app_state.dart';
 import '../../models.dart';
 import '../../strings.dart';
 import '../../widgets.dart';
+import 'advice.dart';
 import 'charts.dart';
 import 'patients.dart' show WidePage;
 import 'plan_form.dart';
 import 'report.dart';
 import 'settings.dart';
+import 'therapy.dart';
 
 typedef _Data = ({List<Reading> readings, int waiting, DateTime? next, Limits? limits});
 
@@ -97,6 +99,9 @@ class _PatientScreenState extends State<PatientScreen> {
                         icon: const Icon(Icons.summarize_outlined),
                         label: Text(s('report'))),
                     for (final (icon, label, screen) in [
+                      (Icons.tips_and_updates_outlined, 'advice', AdviceScreen(patient: widget.patient)),
+                      (Icons.calculate_outlined, 'therapy',
+                          TherapyScreen(patient: widget.patient, readings: data.readings, limits: data.limits, days: _days)),
                       (Icons.tune, 'limits', LimitsScreen(patientId: _id, limits: data.limits)),
                       (Icons.chat_outlined, 'rules', RulesScreen(patientId: _id)),
                       (Icons.event_note, 'care_plan', PlanFormScreen(patient: widget.patient)),

@@ -12,7 +12,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from ..models import Context, ReadingOut
-from .report import WINDOWS, _events
+from .report import WINDOWS, events_of
 
 MIN_READINGS = 30
 MIN_SPAN = timedelta(days=14)
@@ -21,7 +21,7 @@ SCORE = 0.62  # Isolation Forest score: about 0.5 is ordinary, towards 1 is unus
 
 def _features(readings: list[ReadingOut], tz: ZoneInfo) -> list[list[float]]:
     """SRS Appendix C: value, hour, context, carbohydrates and rapid insulin in 4 h, activity in 12 h."""
-    events = _events(readings)
+    events = events_of(readings)
     rows = []
     for r in readings:
         def total(kind: str, text: Optional[str] = None) -> float:

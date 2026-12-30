@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time as TimeOfDay
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -389,6 +389,7 @@ class ConsentIn(BaseModel):
 class PatientRow(CarePlanOut):
     attention: Optional[str] = None  # critical | needs_review | stable | limits_not_set; empty = not active
     open_alerts: int = 0
+    pending_suggestions: int = 0  # ICR / ISF, waiting for the physician's decision
     last_entry_at: Optional[datetime] = None
 
 
@@ -443,3 +444,127 @@ class ReportOut(BaseModel):
     rows: list[ReportRow]
     summary: Optional[str] = None
     summary_status: str  # ready | unavailable | no_consent | nothing_to_report
+
+
+# ---------------- lifestyle advice: drafted by AI, sent only after the physician approves it
+class AdviceIn(BaseModel):
+    language: str = Field(default="ar", pattern="^(ar|en)$")
+
+
+class AdviceEvidence(BaseModel):
+    """An abnormal reading behind the advice, as it was when the draft was written."""
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    direction: str  # low | high
+
+
+class AdviceDraft(BaseModel):
+    category: Literal["food", "exercise", "routine"]
+    draft: str
+    evidence: list[AdviceEvidence]
+
+
+class Advice(AdviceDraft):
+    id: UUID
+    patient_id: UUID
+    physician_id: UUID
+    message: Optional[str] = None  # the words the physician approved
+    status: str = "draft"  # draft | approved | rejected | withdrawn | superseded
+    created_at: datetime
+    decided_at: Optional[datetime] = None
+
+
+class AdviceDecision(BaseModel):
+    decision: Literal["approve", "reject", "withdraw"]
+    message: Optional[str] = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def approved_words(self) -> "AdviceDecision":
+        self.message = (self.message or "").strip() or None
+        if self.decision == "approve" and not self.message:
+            raise ValueError("send the exact words to approve")
+        return self
+
+
+# ---------------- ICR / ISF: set or approved by the physician only (FR-19 – FR-21)
+class TherapyIn(BaseModel):
+    """Both values as they should be from now on. `version` = the version on the screen, so that no newer change is lost."""
+    icr: Optional[float] = Field(default=None, ge=0.1, le=999)
+    isf: Optional[float] = Field(default=None, ge=0.1, le=999)
+    version: int = Field(ge=0)
+
+    @field_validator("icr", "isf")
+    @classmethod
+    def one_decimal(cls, v: Optional[float]) -> Optional[float]:
+        return v if v is None else round(v, 1)
+
+    @model_validator(mode="after")
+    def something(self) -> "TherapyIn":
+        if self.icr is None and self.isf is None:
+            raise ValueError("give an ICR, an ISF or both")
+        return self
+
+
+class Therapy(BaseModel):
+    version: int
+    icr: Optional[float]
+    isf: Optional[float]
+    physician_name: str
+    approved_at: datetime
+
+
+class Case(BaseModel):
+    """One meal or one correction dose, and the reading after it."""
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    result: Literal["high", "low", "ok"]  # high = the insulin did too little, low = too much
+    carbs_g: Optional[float] = None
+    units: float
+    before_mgdl: Optional[float] = None
+
+
+class Evidence(BaseModel):
+    """Every case that was checked, also those that do not support the suggestion."""
+    days: int
+    high: int
+    low: int
+    lows_in_period: int
+    cases: list[Case]
+    rules_by: str
+    rules_on: date
+
+
+class SuggestionDraft(BaseModel):
+    parameter: Literal["icr", "isf"]
+    current_value: float
+    proposed_value: float
+    evidence: Evidence
+
+
+class Suggestion(SuggestionDraft):
+    id: UUID
+    patient_id: UUID
+    approved_value: Optional[float] = None
+    status: str = "pending_approval"  # approved | rejected | superseded | cancelled | expired
+    note: Optional[str] = None
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
+class SuggestionDecision(BaseModel):
+    action: Literal["approve", "reject"]
+    value: Optional[float] = Field(default=None, ge=0.1, le=999)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def exact_value(self) -> "SuggestionDecision":
+        """The physician approves a number they saw, not whatever is stored."""
+        if self.action == "approve" and self.value is None:
+            raise ValueError("send the value to approve")
+        self.value = round(self.value, 1) if self.value is not None else None
+        self.note = (self.note or "").strip() or None
+        return self

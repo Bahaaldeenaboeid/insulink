@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import jwt
 import pytest
@@ -29,8 +30,9 @@ def _fresh_pg():
     import psycopg
     with psycopg.connect(PG_URL, autocommit=True) as c:
         c.execute("drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;")
-        for f in ("supabase/tests/auth_stub.sql", "supabase/migrations/0001_init.sql"):
-            c.execute(open(os.path.join(ROOT, f)).read())
+        migrations = sorted(Path(ROOT, "supabase/migrations").glob("*.sql"))
+        for f in (Path(ROOT, "supabase/tests/auth_stub.sql"), *migrations):
+            c.execute(f.read_text(encoding="utf-8"))
     from app.pg_repo import PostgresRepo
     return PostgresRepo(PG_URL)
 

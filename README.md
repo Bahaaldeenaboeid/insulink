@@ -9,7 +9,7 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 
 | Part | Requirements | Where |
 |---|---|---|
-| Database: 20 tables, row-level security on every table | FR-04, FR-23, NFR-06, NFR-08 | `supabase/migrations/0001_init.sql` |
+| Database: 21 tables, row-level security on every table | FR-04, FR-23, NFR-06, NFR-08 | `supabase/migrations/` |
 | Sign-up profile and consent | FR-01, FR-24 | `POST /api/v1/me/profile` |
 | Care plan: period, delivery schedule, price, one-time code | FR-02 – FR-04 | `POST /api/v1/physician/patients`, `POST /api/v1/links/join`, `PATCH /api/v1/links/{id}` |
 | Reading with meals, exercise, insulin and notes | FR-05, FR-07, FR-08 | `POST /api/v1/entries/readings` |
@@ -27,10 +27,12 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Unusual readings for this patient (Isolation Forest, runs on the server) | FR-15 | `GET /api/v1/patients/{id}/unusual` |
 | Alerts open / reviewed; patient list with critical patients first | FR-16, FR-ANA-003 | `GET /api/v1/physician/patients` |
 | **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading by typing, **voice** or **meter photo**, instruction pop-up, timeline | FR-01, FR-03, FR-05 – FR-11, FR-13, FR-24 | `client/` |
+| Lifestyle advice: AI drafts (food, exercise, routine), the physician corrects and approves, only then the patient sees it. Never insulin, medicines or amounts | not in the SRS yet | `/api/v1/patients/{id}/advice`, `GET /api/v1/me/advice` |
+| ICR and ISF: set by the physician; suggestions by fixed rules, locked until the physician approves, edits or rejects; the patient sees approved values and their history | FR-19 – FR-21, BR-01, BR-02, BR-04 | `/api/v1/patients/{id}/therapy`, `/api/v1/patients/{id}/suggestions`, `GET /api/v1/me/therapy-settings` |
 | Check alarms: daily times chosen by the patient, kept on the phone, ring without internet and after a restart (Android) | not in the SRS yet | `client/lib/alarms.dart` |
 | **Physician dashboard** (same app, in the browser): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
 
-Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export and deletion.
+Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), a daily check for ICR/ISF suggestions (they are checked when the physician opens the page), push notifications, export and deletion.
 In the app: food search, offline entries, notifications from the server.
 
 ## Run the backend on your computer
@@ -88,6 +90,9 @@ Use `flutter run` with an Android emulator open for the phone version. With real
 
 Patients and physicians need no keys of their own; the keys stay on the server. The patient agrees once before anything is sent.
 The summary request has no name, no id and no free-text notes. A summary with a number that is not in the report is discarded.
+**ICR/ISF suggestions are off** until partner physicians fill in and sign the rules: see [docs/icr-isf-rules.md](docs/icr-isf-rules.md).
+Advice drafts get no insulin data. A draft with a number, a word about insulin or medicines, or fewer than two low or two high readings
+behind it is discarded (`backend/app/services/advice.py`). The word check is a safety net; the physician's approval is the real control.
 
 The two entry endpoints only return a draft. The app shows it, the patient corrects and confirms it, and the app then sends
 `POST /api/v1/entries/readings` with `"confirmed": true`. Without that, entries filled in by voice or photo are rejected.
@@ -109,14 +114,14 @@ Patient app (in `client/`): `flutter analyze` and `flutter test`.
 Row-level security tests (plain PostgreSQL):
 
 ```bash
-psql -d rls_test -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql -f supabase/tests/rls_test.sql
+psql -d rls_test -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_advice.sql -f supabase/tests/rls_test.sql
 ```
 
 GitHub Actions runs all of these on every push (`.github/workflows/ci.yml`).
 
 ## Set up Supabase and Render
 
-1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`.
+1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`, then `supabase/migrations/0002_advice.sql`.
    Do **not** run `supabase/tests/auth_stub.sql` on Supabase.
 2. **Supabase:** Authentication → URL Configuration → set *Site URL* to the address of the web app (step 3), so that the
    confirmation email leads back to it.

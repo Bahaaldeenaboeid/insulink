@@ -232,6 +232,15 @@ class Api {
     ];
   }
 
+  /// Lifestyle advice the physician approved.
+  Future<List<MyAdvice>> myAdvice() async => [for (final j in await _list('/me/advice')) MyAdvice.fromJson(j)];
+
+  /// Approved ICR and ISF, newest first (FR-21).
+  Future<List<Therapy>> myTherapy() async {
+    final j = await _call('GET', '/me/therapy-settings');
+    return [for (final t in [?j['current'], ...j['history']]) Therapy.fromJson(t)];
+  }
+
   // ---------------- physician dashboard
   Future<List<DoctorPatient>> patients() async => [for (final j in await _list('/physician/patients')) DoctorPatient.fromJson(j)];
 
@@ -271,6 +280,29 @@ class Api {
   Future<void> setRuleActive(String patient, String rule, bool active) =>
       _call('PATCH', '/patients/$patient/instruction-rules/$rule', {'active': active});
   Future<void> deleteRule(String patient, String rule) => _call('DELETE', '/patients/$patient/instruction-rules/$rule');
+
+  /// Drafts waiting for a decision and advice already sent.
+  Future<List<Advice>> advice(String patient) async => [for (final j in await _list('/patients/$patient/advice')) Advice.fromJson(j)];
+
+  /// ready, no_pattern, no_consent or unavailable.
+  Future<String> draftAdvice(String patient, String language) async =>
+      (await _call('POST', '/patients/$patient/advice/drafts', {'language': language}))['status'];
+
+  /// approve (with the exact words), reject or withdraw.
+  Future<void> decideAdvice(String patient, String id, String decision, [String? message]) =>
+      _call('POST', '/patients/$patient/advice/$id/decision', {'decision': decision, 'message': message});
+
+  Future<PatientTherapy> therapy(String patient) async => PatientTherapy.fromJson(await _call('GET', '/patients/$patient/therapy'));
+
+  /// [version] is the version on the screen: the server refuses if there is a newer one.
+  Future<void> saveTherapy(String patient, double? icr, double? isf, int version) =>
+      _call('PUT', '/patients/$patient/therapy', {'icr': icr, 'isf': isf, 'version': version});
+
+  /// ready, no_change, rules_not_set, values_not_set or limits_not_set.
+  Future<String> checkSuggestions(String patient) async => (await _call('POST', '/patients/$patient/suggestions/check'))['status'];
+
+  Future<void> decideSuggestion(String patient, String id, String action, {double? value, String? note}) =>
+      _call('POST', '/patients/$patient/suggestions/$id/decision', {'action': action, 'value': ?value, 'note': ?note});
 
   Future<Report> report(String patient, DateTime from, DateTime to, String language) async => Report.fromJson(
       await _call('POST', '/patients/$patient/reports', {'from': isoDay(from), 'to': isoDay(to), 'language': language}));

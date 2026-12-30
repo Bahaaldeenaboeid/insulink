@@ -3,16 +3,17 @@ delivered patient data (FR-03)."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ..config import Settings
-from ..deps import get_ai, get_repo, get_settings, physician_user
-from ..models import CarePlanIn, CarePlanOut, CarePlanPatch, PatientRow, ReportIn, ReportOut, Rule, RuleIn, RulePatch, Thresholds, ThresholdsIn
+from ..deps import get_ai, get_repo, get_rules, get_settings, physician_user
+from ..models import Advice, AdviceDecision, AdviceIn, CarePlanIn, CarePlanOut, CarePlanPatch, PatientRow, ReportIn, ReportOut, Rule, RuleIn, RulePatch, Suggestion, SuggestionDecision, Therapy, TherapyIn, Thresholds, ThresholdsIn
 from ..repo import Link, Repo, StoredReading, User, utcnow
-from ..services import delivery, report, unusual
+from ..services import advice, delivery, report, therapy, unusual
 from ..services.ai_client import AIServices
 from .common import plan_out, supervised_link
 
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/api/v1", tags=["physician"])
 
 
 HISTORY = timedelta(days=90)
+ADVICE_PERIOD = timedelta(days=14)
 
 
 def _visible(repo: Repo, link: Link, start: datetime, end: datetime) -> tuple[list[StoredReading], int]:
@@ -55,9 +57,12 @@ def my_patients(user: User = Depends(physician_user), repo: Repo = Depends(get_r
         if link.status == "active" and link.care_end and link.care_end < today:  # FR-04: automatic end
             link.status, link.ended_by, link.ended_at = "ended", "expiry", utcnow()
             repo.update_link(link)
+            repo.cancel_suggestions(link.patient_id)
             repo.audit(None, "care_plan.expire", "care_links", str(link.id), {})
         links.append(link)
-    info = repo.overview([l.patient_id for l in links if l.patient_id and l.is_active(today)], now - HISTORY)
+    active = [l.patient_id for l in links if l.patient_id and l.is_active(today)]
+    info = repo.overview(active, now - HISTORY)
+    pending = [s.patient_id for s in repo.pending_suggestions(active)]
     rows = []
     for link in links:
         row = PatientRow(**plan_out(link).model_dump())
@@ -66,6 +71,7 @@ def my_patients(user: User = Depends(physician_user), repo: Repo = Depends(get_r
             seen = [e for e in o.entries
                     if delivery.visible_to_physician(e.created_at, e.is_critical, link.delivery, link.critical_bypass, now)]
             row.open_alerts = sum(e.open_alerts for e in seen)
+            row.pending_suggestions = pending.count(link.patient_id)
             row.last_entry_at = max((e.measured_at for e in seen), default=None)
             row.attention = ("critical" if any(e.is_critical and e.open_alerts for e in seen) else
                              "needs_review" if row.open_alerts else "stable" if o.has_limits else "limits_not_set")
@@ -99,6 +105,8 @@ def change_care_plan(link_id: UUID, patch: CarePlanPatch, user: User = Depends(p
     repo.update_link(link)
     repo.audit(user.id, "care_plan.update", "care_links", str(link.id), changes)
     if link.patient_id:
+        if link.status == "ended":
+            repo.cancel_suggestions(link.patient_id)
         repo.notify(link.patient_id, "care_plan_changed", {"link_id": str(link.id), "changes": list(changes)})
     return plan_out(link)
 
@@ -230,3 +238,137 @@ async def abnormal_report(patient_id: UUID, body: ReportIn, user: User = Depends
             await run_in_threadpool(repo.save_report, patient_id, body.from_, body.to, body.language, key, out.summary)
     out.summary_status = "ready" if out.summary else "unavailable"
     return out
+
+
+# ---------------- lifestyle advice: the AI drafts, only the physician sends ----------------
+@router.get("/patients/{patient_id}/advice", response_model=list[Advice])
+def list_advice(patient_id: UUID, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                s: Settings = Depends(get_settings)) -> list[Advice]:
+    """Drafts waiting for a decision, and advice the patient sees now."""
+    supervised_link(repo, user, patient_id, _today(s))
+    return repo.list_advice(patient_id, user.id, ("draft", "approved"))
+
+
+@router.post("/patients/{patient_id}/advice/drafts")
+async def draft_advice(patient_id: UUID, body: AdviceIn, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                       ai: AIServices = Depends(get_ai), s: Settings = Depends(get_settings)) -> dict:
+    """New drafts from the abnormal readings of the last 2 weeks. The patient sees nothing until one is approved."""
+    start = utcnow() - ADVICE_PERIOD
+
+    def load():
+        link = supervised_link(repo, user, patient_id, _today(s))
+        seen, _ = _visible(repo, link, start - report.LOOK_BACK, utcnow() + timedelta(minutes=5))
+        return [r.out for r in seen], repo.has_consent(patient_id, "cross_border")
+
+    readings, consent = await run_in_threadpool(load)
+    if not consent:
+        return {"status": "no_consent"}
+    rows = advice.usable(report.build(readings, start)[0])
+    if not rows:
+        return {"status": "no_pattern"}
+    drafts = await advice.draft(ai, rows, body.language, s.timezone, s.ai_timeout_s, s.advice_prompt)
+    if not drafts:
+        return {"status": "unavailable" if drafts is None else "no_pattern"}
+
+    def save():
+        repo.add_drafts(patient_id, user.id, drafts)
+        repo.audit(user.id, "advice.draft", "advice", str(patient_id), {"drafts": [d.draft for d in drafts]})
+
+    await run_in_threadpool(save)
+    return {"status": "ready"}
+
+
+@router.post("/patients/{patient_id}/advice/{advice_id}/decision", response_model=Advice)
+def decide_advice(patient_id: UUID, advice_id: UUID, body: AdviceDecision, user: User = Depends(physician_user),
+                  repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> Advice:
+    """Approve with the exact words to send, reject, or withdraw advice sent before."""
+    supervised_link(repo, user, patient_id, _today(s))
+    old, new = {"approve": ("draft", "approved"), "reject": ("draft", "rejected"), "withdraw": ("approved", "withdrawn")}[body.decision]
+    a = repo.decide_advice(advice_id, patient_id, user.id, old, new, body.message if new == "approved" else None)
+    if a is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "already_decided", "message": "This advice was already decided or replaced."})
+    details = {"message": a.message, "edited": a.message != a.draft} if new == "approved" else {}
+    repo.audit(user.id, f"advice.{body.decision}", "advice", str(advice_id), details)
+    if new == "approved":
+        repo.notify(patient_id, "advice_approved", {"advice_id": str(advice_id)})
+    return a
+
+
+# ---------------- ICR / ISF (FR-19 – FR-21): the rules suggest, only the physician decides ----------------
+def _in_range(rules: Optional[therapy.Rules], **values: Optional[float]) -> None:
+    """FR-SUG-002: the range the partner physicians set. Without signed rules there is no range to check."""
+    for name, v in values.items():
+        p = getattr(rules, name) if rules else None
+        if p and v is not None and not p.min_value <= v <= p.max_value:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "outside_range",
+                                "message": f"{name.upper()} must be from {p.min_value:g} to {p.max_value:g}."})
+
+
+@router.get("/patients/{patient_id}/therapy")
+def get_therapy(patient_id: UUID, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                s: Settings = Depends(get_settings), rules: Optional[therapy.Rules] = Depends(get_rules)) -> dict:
+    supervised_link(repo, user, patient_id, _today(s))
+    return {"history": repo.therapy(patient_id), "suggestions": repo.pending_suggestions([patient_id]),
+            "ranges": {n: [getattr(rules, n).min_value, getattr(rules, n).max_value] for n in ("icr", "isf")} if rules else None}
+
+
+@router.put("/patients/{patient_id}/therapy", response_model=Therapy)
+def set_therapy(patient_id: UUID, body: TherapyIn, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                s: Settings = Depends(get_settings), rules: Optional[therapy.Rules] = Depends(get_rules)) -> Therapy:
+    """The physician's own values, for example the first ones (BR-01)."""
+    supervised_link(repo, user, patient_id, _today(s))
+    _in_range(rules, icr=body.icr, isf=body.isf)
+    old = next(iter(repo.therapy(patient_id)), None)
+    if old and (old.version, old.icr, old.isf) == (body.version, body.icr, body.isf):
+        return old
+    new = repo.save_therapy(patient_id, user.id, body)
+    if new is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "values_changed", "message": "The values were changed meanwhile. Check them again."})
+    repo.audit(user.id, "therapy.set", "therapy_settings", str(patient_id), {"version": new.version, "icr": new.icr, "isf": new.isf})
+    repo.notify(patient_id, "therapy_changed", {"version": new.version})
+    return new
+
+
+@router.post("/patients/{patient_id}/suggestions/check")
+def check_suggestions(patient_id: UUID, user: User = Depends(physician_user), repo: Repo = Depends(get_repo),
+                      s: Settings = Depends(get_settings), rules: Optional[therapy.Rules] = Depends(get_rules)) -> dict:
+    """FR-19: apply the signed rules to the delivered readings. Changes no value."""
+    link = supervised_link(repo, user, patient_id, _today(s))
+    if rules is None:
+        return {"status": "rules_not_set"}
+    history, limits, now = repo.therapy(patient_id), repo.get_thresholds(patient_id), utcnow()
+    if not history:
+        return {"status": "values_not_set"}
+    if limits is None:
+        return {"status": "limits_not_set"}
+    start = now - timedelta(days=max(rules.icr.days, rules.isf.days)) - therapy.LOOK_BACK
+    seen, _ = _visible(repo, link, start, now + timedelta(minutes=5))
+    drafts = therapy.suggest([r.out for r in seen], history, limits, rules, now,
+                             {x.parameter for x in repo.pending_suggestions([patient_id])}, repo.last_rejections(patient_id))
+    added = [d for d in drafts if repo.add_suggestion(patient_id, d)]
+    for d in added:
+        repo.audit(None, "suggestion.create", "suggestions", str(patient_id), d.model_dump(mode="json", exclude={"evidence"}))
+        repo.notify(user.id, "suggestion_new", {"patient_id": str(patient_id)})
+    return {"status": "ready" if added else "no_change"}
+
+
+@router.post("/patients/{patient_id}/suggestions/{suggestion_id}/decision", response_model=Suggestion)
+def decide_suggestion(patient_id: UUID, suggestion_id: UUID, body: SuggestionDecision, user: User = Depends(physician_user),
+                      repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings),
+                      rules: Optional[therapy.Rules] = Depends(get_rules)) -> Suggestion:
+    """FR-20: approve the value sent (edited or not) or reject. Only an approval changes ICR or ISF."""
+    supervised_link(repo, user, patient_id, _today(s))
+    approve = body.action == "approve"
+    if approve:
+        parameter = next((x.parameter for x in repo.pending_suggestions([patient_id]) if x.id == suggestion_id), None)
+        if parameter:
+            _in_range(rules, **{parameter: body.value})
+    done = repo.decide_suggestion(suggestion_id, patient_id, user.id, body.value if approve else None, body.note)
+    if done is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "already_decided", "message": "This was already decided or replaced."})
+    details = {"parameter": done.parameter, "from": done.current_value, "suggested": done.proposed_value}
+    if approve:
+        details |= {"approved": done.approved_value, "edited": done.approved_value != done.proposed_value}
+        repo.notify(patient_id, "therapy_changed", {})
+    repo.audit(user.id, f"suggestion.{body.action}", "suggestions", str(done.id), details)
+    return done

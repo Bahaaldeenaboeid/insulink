@@ -60,7 +60,7 @@ void main() {
     await press(t, 'I agree to the processing of my health data');
     await press(t, 'Continue');
     expect(server.posted['/api/v1/me/profile']!.single,
-        {'role': 'patient', 'full_name': 'Lina', 'language': 'en', 'accept_processing': true, 'consent_text_version': '1.0'});
+        {'role': 'patient', 'full_name': 'Lina', 'language': 'en', 'accept_processing': true, 'consent_text_version': '1.1'});
     expect(find.text('Hello Lina'), findsOneWidget);
   });
 
