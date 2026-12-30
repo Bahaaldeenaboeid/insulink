@@ -52,6 +52,26 @@ const texts = <String, List<String>>{
   'consent_agree': ['أوافق على معالجة بياناتي الصحية', 'I agree to the processing of my health data'],
   'continue': ['متابعة', 'Continue'],
 
+  // check alarms
+  'alarms': ['منبّهات الفحص', 'Check alarms'],
+  'alarms_help': [
+    'اختر أوقات فحص السكر كما اتفقت مع طبيبك. يرن المنبّه كل يوم حتى بدون إنترنت.',
+    'Choose your glucose check times as agreed with your physician. The alarm rings every day, even without internet.'
+  ],
+  'alarms_none': ['لا توجد منبّهات', 'No alarms set'],
+  'alarm_add': ['إضافة وقت', 'Add a time'],
+  'alarm_title': ['حان وقت الفحص', 'Time for your check'], // no health details: others can see the lock screen
+  'alarm_allow': ['السماح', 'Allow'],
+  'alarm_blocked': [
+    'المنبّهات لن ترن: الإشعارات غير مسموحة. اسمح بها هنا أو من إعدادات الهاتف.',
+    'Alarms will not ring: notifications are not allowed. Allow them here or in the phone settings.'
+  ],
+  'alarm_late': [
+    'قد يتأخر المنبّه بضع دقائق. اسمح بالمنبّهات الدقيقة ليرن في وقته.',
+    'Alarms may ring late. Allow exact alarms so that they ring on time.'
+  ],
+  'alarm_failed': ['تعذر ضبط المنبّهات على هذا الهاتف.', 'The alarms could not be set on this phone.'],
+
   // home
   'hello': ['مرحبًا {a}', 'Hello {a}'],
   'last_reading': ['آخر قراءة', 'Last reading'],

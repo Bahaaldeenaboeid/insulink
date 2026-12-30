@@ -6,6 +6,7 @@ import '../models.dart';
 import '../strings.dart';
 import '../widgets.dart';
 import 'ai_entry.dart';
+import 'alarms.dart';
 import 'join.dart';
 import 'reading_form.dart';
 import 'timeline.dart';
@@ -86,7 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(s('hello', {'a': app.name})), actions: [
         const LanguageButton(),
-        IconButton(icon: const Icon(Icons.logout), tooltip: s('sign_out'), onPressed: app.api.signOut),
+        IconButton(icon: const Icon(Icons.logout), tooltip: s('sign_out'), onPressed: app.signOut),
       ]),
       body: _error != null
           ? Failed(code: _error!, onRetry: _retry)
@@ -130,6 +131,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.view_timeline_outlined),
                     label: Text(s('timeline')),
                   ),
+                  if (app.devices.alarms != null)
+                    Card(
+                      child: ListTile(
+                        leading: Icon(app.alarmProblem == null ? Icons.alarm : Icons.notifications_off),
+                        title: Text(s('alarms')),
+                        subtitle: Text(switch (app.alarmProblem) {
+                          final p? => s(p),
+                          _ when app.alarms.any((a) => a.on) =>
+                            [for (final a in app.alarms.where((a) => a.on)) alarmTime(context, a)].join(' · '),
+                          _ => s('alarms_none'),
+                        }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(const AlarmsScreen()),
+                      ),
+                    ),
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(16),

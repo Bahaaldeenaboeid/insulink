@@ -27,10 +27,11 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Unusual readings for this patient (Isolation Forest, runs on the server) | FR-15 | `GET /api/v1/patients/{id}/unusual` |
 | Alerts open / reviewed; patient list with critical patients first | FR-16, FR-ANA-003 | `GET /api/v1/physician/patients` |
 | **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading by typing, **voice** or **meter photo**, instruction pop-up, timeline | FR-01, FR-03, FR-05 – FR-11, FR-13, FR-24 | `client/` |
+| Check alarms: daily times chosen by the patient, kept on the phone, ring without internet and after a restart (Android) | not in the SRS yet | `client/lib/alarms.dart` |
 | **Physician dashboard** (same app, in the browser): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
 
 Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), ICR/ISF suggestions and approval (FR-19 – FR-21), push notifications, export and deletion.
-In the app: food search, offline entries, notifications.
+In the app: food search, offline entries, notifications from the server.
 
 ## Run the backend on your computer
 

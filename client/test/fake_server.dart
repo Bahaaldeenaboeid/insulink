@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:insulink/alarms.dart';
 import 'package:insulink/api.dart';
 import 'package:insulink/app_state.dart';
 import 'package:insulink/devices.dart';
@@ -34,6 +35,25 @@ class FakeRecorder implements VoiceRecorder {
   Future<void> dispose() async => server.recordersClosed++;
 }
 
+class FakeAlarms implements PhoneAlarms {
+  var status = AlarmStatus.ready;
+  int asked = 0;
+  String? title;
+  List<int> ringing = []; // minutes of the alarms on the phone
+  @override
+  Future<AlarmStatus> set(List<CheckAlarm> alarms, {required String title, required String channel}) async {
+    this.title = title;
+    ringing = [for (final a in alarms) if (a.on) a.minute];
+    return status;
+  }
+
+  @override
+  Future<void> askPermission() async {
+    asked++;
+    status = AlarmStatus.ready;
+  }
+}
+
 /// Answers like the backend and Supabase Auth. Tests change the fields to choose the answers.
 class FakeServer {
   bool profile = true, linked = false, offline = false, confirmEmail = false, refreshWorks = true;
@@ -52,9 +72,11 @@ class FakeServer {
   final posted = <String, List<Map<String, dynamic>>>{};
   http.Response Function(Map<String, dynamic> entry)? onReading;
 
+  FakeAlarms? alarms = FakeAlarms();
   final store = MemoryStore();
   late final api = Api(store: store, apiUrl: 'http://api', authUrl: 'http://auth', anonKey: 'anon', client: MockClient(_answer));
   late final state = AppState(api, devices: Devices(
+      alarms: alarms,
       recorder: () => FakeRecorder(this),
       photo: ({required camera}) async {
         usedCamera = camera;

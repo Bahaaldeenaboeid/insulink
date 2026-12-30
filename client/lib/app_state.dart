@@ -1,8 +1,10 @@
 import 'package:flutter/widgets.dart';
 
+import 'alarms.dart';
 import 'api.dart';
 import 'config.dart';
 import 'devices.dart';
+import 'strings.dart';
 
 enum Stage { loading, offline, signedOut, needsProfile, physician, ready }
 
@@ -20,6 +22,10 @@ class AppState extends ChangeNotifier {
 
   /// The patient agreed that voice notes, photos and report data go to AI services abroad (SRS 8.3).
   bool aiConsent = false;
+  /// Daily check alarms, earliest first. Kept on this phone.
+  List<CheckAlarm> alarms = [];
+  AlarmStatus alarmStatus = AlarmStatus.ready;
+  bool _settingAlarms = false, _alarmsChanged = false;
   Stage stage = Stage.loading;
   String name = '';
   Locale locale = const Locale('ar');
@@ -33,6 +39,8 @@ class AppState extends ChangeNotifier {
   Future<void> start() async {
     if (await api.store.read('language') case final l?) locale = Locale(l);
     unit = await api.store.read('unit') ?? unit;
+    alarms = CheckAlarm.decode(await api.store.read('alarms'));
+    if (alarms.isNotEmpty) syncAlarms(); // the time zone or a permission may have changed
     await api.restore();
     await refresh();
   }
@@ -57,10 +65,58 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The text key of what stops the alarms from ringing on time, or null.
+  String? get alarmProblem => alarms.any((a) => a.on) && alarmStatus != AlarmStatus.ready ? 'alarm_${alarmStatus.name}' : null;
+
+  /// Puts the alarms on the phone again. A change made meanwhile is set right after, so the last one always wins.
+  Future<void> syncAlarms() async {
+    final phone = devices.alarms;
+    if (phone == null) return;
+    _alarmsChanged = true;
+    if (_settingAlarms) return;
+    _settingAlarms = true;
+    while (_alarmsChanged) {
+      _alarmsChanged = false;
+      final s = S(locale.languageCode);
+      try {
+        alarmStatus = await phone.set(alarms, title: s('alarm_title'), channel: s('alarms'));
+      } catch (e) {
+        debugPrint('alarms: $e');
+        alarmStatus = AlarmStatus.failed;
+      }
+    }
+    _settingAlarms = false;
+    notifyListeners();
+  }
+
+  Future<void> _saveAlarms(List<CheckAlarm> list) async {
+    alarms = list..sort((a, b) => a.minute - b.minute);
+    notifyListeners();
+    await api.store.write('alarms', list.isEmpty ? null : CheckAlarm.encode(list));
+    await syncAlarms();
+  }
+
+  Future<void> setAlarm(CheckAlarm alarm, {CheckAlarm? replacing}) => _saveAlarms(
+      [...alarms.where((a) => a.minute != alarm.minute && a.minute != replacing?.minute), alarm]);
+
+  Future<void> removeAlarm(CheckAlarm alarm) => _saveAlarms([...alarms.where((a) => a.minute != alarm.minute)]);
+
+  Future<void> askAlarmPermission() async {
+    await devices.alarms?.askPermission();
+    await syncAlarms();
+  }
+
+  /// The patient signs out: the alarms go too. A session that only expired keeps them ringing.
+  Future<void> signOut() async {
+    if (alarms.isNotEmpty) await _saveAlarms([]);
+    await api.signOut();
+  }
+
   void toggleLanguage() {
     locale = Locale(locale.languageCode == 'ar' ? 'en' : 'ar');
     api.store.write('language', locale.languageCode);
     notifyListeners();
+    if (alarms.isNotEmpty) syncAlarms(); // the alarm's text
   }
 
   void rememberUnit(String u) {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 
+import 'alarms.dart';
 import 'platform/files_stub.dart' if (dart.library.io) 'platform/files_io.dart';
 
 /// Records one voice note. The sound is kept in memory only and is never written to the phone (SRS 4.4).
@@ -79,9 +80,10 @@ Future<Uint8List?> pickMeterPhoto({required bool camera}) async {
   return bytes;
 }
 
-/// The microphone and camera. Tests replace them.
+/// The microphone, camera and alarms. Tests replace them.
 class Devices {
-  const Devices({this.recorder = MicRecorder.new, this.photo = pickMeterPhoto});
+  const Devices({this.recorder = MicRecorder.new, this.photo = pickMeterPhoto, this.alarms});
   final VoiceRecorder Function() recorder;
   final Future<Uint8List?> Function({required bool camera}) photo;
+  final PhoneAlarms? alarms; // null in the browser
 }

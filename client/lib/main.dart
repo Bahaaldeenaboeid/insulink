@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'alarms.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'config.dart';
+import 'devices.dart';
 import 'screens/account.dart';
 import 'screens/doctor/patients.dart';
 import 'screens/home.dart';
@@ -13,7 +16,8 @@ import 'widgets.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState(Api(
-      store: SecureStore(), apiUrl: Config.apiUrl, authUrl: Config.authUrl, anonKey: Config.anonKey));
+      store: SecureStore(), apiUrl: Config.apiUrl, authUrl: Config.authUrl, anonKey: Config.anonKey),
+      devices: Devices(alarms: !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? AndroidAlarms() : null));
   state.start();
   runApp(InsulinkApp(state: state));
 }
