@@ -7,6 +7,7 @@ import '../strings.dart';
 import '../widgets.dart';
 import 'ai_entry.dart';
 import 'alarms.dart';
+import 'doctors.dart';
 import 'join.dart';
 import 'notifications.dart';
 import 'reading_form.dart';
@@ -22,7 +23,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _started = false;
   String? _error;
-  ({Reading? last, CarePlan? plan, List<MyAdvice> advice, List<Therapy> therapy})? _data;
+  ({Reading? last, CarePlan? plan, CareRequest? request, List<MyAdvice> advice, List<Therapy> therapy})? _data;
 
   @override
   void didChangeDependencies() {
@@ -39,11 +40,12 @@ class _HomeScreenState extends State<HomeScreen> {
       final now = DateTime.now();
       final plan = api.carePlan()..ignore(); // its error is handled where it is awaited
       final advice = api.myAdvice()..ignore(), therapy = api.myTherapy()..ignore();
+      final request = api.careRequest()..ignore();
       Reading? last;
       for (final day in [now, DateTime(now.year, now.month, now.day - 1)]) {
         last ??= (await api.timeline(day)).expand((h) => h).lastOrNull;
       }
-      final data = (last: last, plan: await plan, advice: await advice, therapy: await therapy);
+      final data = (last: last, plan: await plan, request: await request, advice: await advice, therapy: await therapy);
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -61,6 +63,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _open(Widget screen) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    if (mounted) await _load();
+  }
+
+  Future<void> _takeBack() async {
+    try {
+      await AppState.of(context).api.takeRequestBack();
+    } on ApiError catch (e) {
+      if (mounted) showError(context, e);
+    }
     if (mounted) await _load();
   }
 
@@ -113,7 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(s('last_reading'), style: titles),
                         if (data.last case final r?) ...[
                           GlucoseValue(r, large: true),
-                          Text('${s(r.context)} · ${fmtDay(context, r.at)} · ${fmtTime(context, r.at)}'),
+                          Text('${s(r.check)} · ${fmtDay(context, r.at)} · ${fmtTime(context, r.at)}'),
                         ] else
                           Text(s('no_recent')),
                       ]),
@@ -208,8 +219,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           if (!p.priceAccepted && p.amount != null)
                             ActionButton(label: s('price_accept'), onPressed: () => _acceptPrice(p)),
                         ] else ...[
-                          Text(s('no_plan')),
-                          OutlinedButton(onPressed: () => _open(const JoinScreen()), child: Text(s('join'))),
+                          Text(data.request == null ? s('no_plan') : s('rq_${data.request!.status}', {'a': data.request!.physician})),
+                          if (data.request case CareRequest(:final code?))
+                            FilledButton(onPressed: () => _open(JoinScreen(code: code)), child: Text(s('show_plan'))),
+                          if (const {'waiting', 'accepted'}.contains(data.request?.status))
+                            OutlinedButton(onPressed: _takeBack, child: Text(s('request_take_back')))
+                          else
+                            FilledButton.icon(
+                                onPressed: () => _open(const DoctorsScreen()), icon: const Icon(Icons.search), label: Text(s('find_doctor'))),
+                          TextButton(onPressed: () => _open(const JoinScreen()), child: Text(s('have_code'))),
                         ],
                       ]),
                     ),

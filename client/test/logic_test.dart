@@ -6,6 +6,13 @@ import 'package:insulink/strings.dart';
 import 'fake_server.dart';
 
 void main() {
+  test('the meal is suggested from the time; after eating, from 2 hours earlier', () {
+    String at(int h, String check) => suggestMeal(DateTime(2026, 1, 1, h), check);
+    expect([at(8, 'pre_meal'), at(12, 'post_meal')], ['breakfast', 'breakfast']);
+    expect([at(13, 'pre_meal'), at(16, 'post_meal')], ['lunch', 'lunch']);
+    expect([at(19, 'pre_meal'), at(21, 'post_meal'), at(0, 'post_meal')], ['dinner', 'dinner', 'dinner']);
+  });
+
   test('numbers in Western and Arabic digits', () {
     expect(parseNumber('120'), 120);
     expect(parseNumber(' ١٢٠ '), 120);

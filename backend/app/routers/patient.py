@@ -13,6 +13,7 @@ from ..repo import Code, Link, Repo, StoredReading, User, utcnow
 from ..services import delivery, rules, timeline
 from ..services.validation import CheckedReading, EntryError, check_reading
 from .common import plan_out
+from .directory import OPEN, withdraw
 
 router = APIRouter(prefix="/api/v1", tags=["patient"])
 
@@ -27,7 +28,8 @@ def _already_saved(repo: Repo, user: User, entry: ReadingIn, checked: CheckedRea
                 (e.notes.text, e.notes.is_medical) if e.notes else None)
 
     for r in repo.readings(user.id, entry.measured_at, entry.measured_at + timedelta(microseconds=1)):
-        if ((r.out.value_mgdl, r.out.range_flag, r.out.context) == (checked.value_mgdl, checked.range_flag, checked.context)
+        if ((r.out.value_mgdl, r.out.range_flag, r.out.context, r.out.meal_name)
+                == (checked.value_mgdl, checked.range_flag, checked.context, checked.meal_name)
                 and content(r.out) == content(entry)):
             return r
     return None
@@ -106,6 +108,9 @@ def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo 
     """FR-03: the patient enters the physician's code and accepts the care plan and price."""
     today = datetime.now(s.timezone).date()
     code, link = _valid_code(repo, body.code, today)
+    offered = repo.request_by_code(code.code)
+    if offered and offered.patient_id != user.id:  # offered to another patient
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "code_invalid", "message": "This code is not valid, already used or expired."})
     if not body.accept_plan_and_price:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "plan_not_accepted", "message": "You must accept the care plan to join."})
     if repo.active_link_of_patient(user.id, today):
@@ -118,6 +123,10 @@ def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo 
     repo.update_link(link)
     repo.cancel_suggestions(user.id)  # from an earlier care period
     repo.use_code(code, user.id)
+    if offered:
+        repo.change_request(offered.id, offered.status, "joined")
+    elif (waiting := repo.last_request(user.id)) and waiting.status in OPEN:  # joined another physician with a code
+        withdraw(repo, waiting)
     repo.audit(user.id, "care_link.join", "care_links", str(link.id), {"consent_id": str(consent_id)})
     repo.notify(link.physician_id, "patient_joined", {"link_id": str(link.id), "patient_id": str(user.id)})
     return plan_out(link)

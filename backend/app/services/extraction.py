@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..models import (Context, DraftIssue, EntryDraft, ExerciseDraft, InsulinDraft, MealDraft, MeterFlag, MeterPhotoOut,
+from ..models import (Context, DraftIssue, EntryDraft, ExerciseDraft, InsulinDraft, MealDraft, MealName, MeterFlag, MeterPhotoOut,
                       NoteIn, RangeFlag, ReadingDraft, ReadingIn, Unit)
 from ..repo import Food
 from .ai_client import AIServices
@@ -38,6 +38,7 @@ class VReading(_AI):
     unit: Optional[Unit]
     meter_flag: Optional[MeterFlag]
     context: Optional[Context]
+    meal_name: Optional[MealName] = None
     measured_at: Optional[str]
     _t = field_validator("measured_at")(_local_time)
 
@@ -174,7 +175,7 @@ def voice_draft(a: VoiceAnswer, foods: list[Food], now: datetime, tz: ZoneInfo) 
     measured = said or now.astimezone(tz)
     reading = ReadingDraft(value=None if r.meter_flag else r.value, unit=r.unit or Unit.mgdl, meter_flag=r.meter_flag,
                            range_flag=range_flag(r.meter_flag), measured_at=measured, time_found=said is not None,
-                           context=r.context or infer_context(measured.astimezone(tz), bool(meals)))
+                           context=r.context or infer_context(measured.astimezone(tz), bool(meals)), meal_name=r.meal_name)
     issues = reading_issues(reading, r.unit is not None, bool(meals), now, tz) + issues
     notes = NoteIn(text=a.notes.text[:2000], is_medical=a.notes.is_medical) if a.notes else None
     return EntryDraft(reading=reading, meals=meals, exercise=exercise, insulin=insulin, notes=notes), issues

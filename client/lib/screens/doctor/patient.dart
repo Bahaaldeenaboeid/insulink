@@ -166,7 +166,7 @@ class _ReadingRow extends StatelessWidget {
                 GlucoseValue(r),
                 if (unusual) Chip(avatar: const Icon(Icons.auto_graph, size: 18), label: Text(s('unusual'))),
               ]),
-              Text('${fmtDay(context, r.at)} · ${fmtTime(context, r.at)} · ${s(r.context)} · ${s('src_${r.source}')}'),
+              Text('${fmtDay(context, r.at)} · ${fmtTime(context, r.at)} · ${s(r.check)} · ${s('src_${r.source}')}'),
               for (final m in r.meals)
                 detail(Icons.restaurant, [m.description, m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})]),
               for (final i in r.insulin) detail(Icons.vaccines_outlined, [s(i.kind!), s('n_units', {'a': plain(i.units!)})]),

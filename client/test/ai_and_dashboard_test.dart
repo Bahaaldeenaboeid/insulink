@@ -53,7 +53,7 @@ void main() {
 
   group('voice (FR-09)', () {
     testWidgets('three taps: speak, done, confirm; nothing is saved before (NFR-12, BR-03)', (t) async {
-      server.onVoice = () => FakeServer.json(voice(draft: {
+      server.onVoice = () => FakeServer.json(voice(reading: {'meal_name': 'breakfast'}, draft: {
             'meals': [{'description': 'Maqluba', 'portion': '1 plate', 'carbs_g': 75.0, 'food_item_id': 'f1', 'eaten_at': null}],
           }));
       await open(t);
@@ -69,6 +69,7 @@ void main() {
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['confirmed'], e['context']), (180, 'voice', true, 'post_meal'));
+      expect(e['meal_name'], 'breakfast'); // as said, whatever the time is now
       expect(e['meals'].single, {'description': 'Maqluba', 'portion': '1 plate', 'carbs_g': 75.0, 'food_item_id': 'f1', 'source': 'voice'});
     });
 
@@ -151,7 +152,7 @@ void main() {
 
     testWidgets('a photo after a meal was added is still "after a meal"', (t) async {
       server.onPhoto = () => FakeServer.json(photo());
-      server.onVoice = () => FakeServer.json(voice(reading: {'context': 'post_meal'}));
+      server.onVoice = () => FakeServer.json(voice(reading: {'context': 'post_meal', 'meal_name': 'lunch'}));
       await open(t);
       await press(t, 'Speak');
       await press(t, 'Done');
@@ -229,7 +230,7 @@ void main() {
       server.patients = [patient('Huda'), patient('Omar', attention: null, alerts: 0, status: 'pending')];
       await open(t, size: wide, ratio: 1);
       expect(txt('Critical'), findsOneWidget);
-      expect(txt('Waiting for the code to be used'), findsOneWidget);
+      expect(txt('Waiting for the patient to join'), findsOneWidget);
       await press(t, 'Add a patient');
       await t.enterText(find.widgetWithText(TextFormField, tr('Patient name')), 'Sami');
       await press(t, 'Once a week');

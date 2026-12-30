@@ -254,7 +254,7 @@ class _Entry extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
           Row(spacing: 8, children: [
             Text(fmtTime(context, r.at), style: theme.textTheme.titleMedium),
-            Expanded(child: Text(s(r.context), style: theme.textTheme.bodyLarge)),
+            Expanded(child: Text(s(r.check), style: theme.textTheme.bodyLarge)),
             if (r.source != 'text')
               Icon(r.source == 'voice' ? Icons.mic : Icons.photo_camera,
                   size: 20, color: colors.onSurfaceVariant, semanticLabel: s('src_${r.source}')),

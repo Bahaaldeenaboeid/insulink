@@ -7,6 +7,7 @@ import '../../models.dart';
 import '../../strings.dart';
 import '../../widgets.dart';
 import '../notifications.dart';
+import 'listing.dart';
 import 'patient.dart';
 import 'plan_form.dart';
 
@@ -61,6 +62,7 @@ class PatientsScreen extends StatefulWidget {
 
 class _PatientsScreenState extends State<PatientsScreen> {
   List<DoctorPatient>? _patients;
+  List<WaitingRequest> _requests = const [];
   String? _error;
   bool _started = false;
 
@@ -75,10 +77,12 @@ class _PatientsScreenState extends State<PatientsScreen> {
 
   Future<void> _load() async {
     try {
-      final p = await AppState.of(context).api.patients();
+      final api = AppState.of(context).api, waiting = api.requests()..ignore();
+      final p = await api.patients(), requests = await waiting;
       if (mounted) {
         setState(() {
           _patients = p;
+          _requests = requests;
           _error = null;
         });
       }
@@ -110,6 +114,34 @@ class _PatientsScreenState extends State<PatientsScreen> {
     );
   }
 
+  Future<void> _accept(WaitingRequest r) async {
+    final s = S.of(context), messenger = ScaffoldMessenger.of(context);
+    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => PlanFormScreen(request: r)));
+    if (done == true) messenger.showSnackBar(SnackBar(content: Text(s('request_accepted_done', {'a': r.name}))));
+    if (mounted) await _load();
+  }
+
+  Future<void> _decline(WaitingRequest r) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(S.of(c)('decline')),
+        content: Text(S.of(c)('decline_sure', {'a': r.name})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(S.of(c)('cancel'))),
+          FilledButton(key: const ValueKey('decline_yes'), onPressed: () => Navigator.pop(c, true), child: Text(S.of(c)('decline'))),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    try {
+      await AppState.of(context).api.declineRequest(r.id);
+    } on ApiError catch (e) {
+      if (mounted) showError(context, e);
+    }
+    if (mounted) await _load();
+  }
+
   Future<void> _open(DoctorPatient p) async {
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => p.status == 'active' ? PatientScreen(patient: p) : PlanFormScreen(patient: p)));
@@ -135,6 +167,31 @@ class _PatientsScreenState extends State<PatientsScreen> {
           : patients == null
               ? const Center(child: CircularProgressIndicator())
               : WidePage(children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                        icon: const Icon(Icons.badge_outlined),
+                        label: Text(s('listing')),
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ListingScreen()))),
+                  ),
+                  if (_requests.isNotEmpty) Text(s('requests'), style: Theme.of(context).textTheme.titleLarge),
+                  for (final r in _requests)
+                    Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                          Text(r.name, style: Theme.of(context).textTheme.titleMedium),
+                          Text('${fmtDay(context, r.at)} · ${fmtTime(context, r.at)}'),
+                          if (r.message case final m?) Text(m),
+                          Wrap(spacing: 12, runSpacing: 8, children: [
+                            FilledButton(onPressed: () => _accept(r), child: Text(s('accept'))),
+                            OutlinedButton(onPressed: () => _decline(r), child: Text(s('decline'))),
+                          ]),
+                        ]),
+                      ),
+                    ),
+                  if (_requests.isNotEmpty) Text(s('patients'), style: Theme.of(context).textTheme.titleLarge),
                   if (patients.isEmpty) Text(s('no_patients'), textAlign: TextAlign.center),
                   for (final p in patients)
                     Card(

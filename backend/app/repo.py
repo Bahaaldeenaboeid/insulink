@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import secrets
 import string
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Protocol
 from uuid import UUID, uuid4
 
-from .models import (Advice, AdviceDraft, CarePlanIn, Context, DeliveryIn, PriceIn, RangeFlag, ReadingIn, ReadingOut, Role,
+from .models import (Advice, AdviceDraft, CarePlanIn, Context, DeliveryIn, Listing, ListingIn, PriceIn, RangeFlag, ReadingIn, ReadingOut, Role,
                      Rule, RuleIn, Source, Suggestion, SuggestionDraft, Therapy, TherapyIn, Thresholds, ThresholdsIn, Unit, AlertOut)
 from .services.validation import CheckedReading
 
@@ -37,6 +37,7 @@ class User:
     id: UUID
     role: Role
     name: str
+    workplace: Optional[str] = None  # physicians, from sign-up
 
 
 @dataclass
@@ -68,6 +69,18 @@ class Code:
     expires_at: datetime
     used_by: Optional[UUID] = None
     used_at: Optional[datetime] = None
+
+
+@dataclass
+class CareRequest:
+    """A patient asks a physician for care."""
+    id: UUID
+    patient_id: UUID
+    physician_id: UUID
+    message: Optional[str]
+    created_at: datetime
+    status: str = "waiting"
+    code: Optional[str] = None
 
 
 @dataclass
@@ -113,6 +126,21 @@ class Repo(Protocol):
     def update_link(self, link: Link) -> Link: ...
     def get_code(self, code: str) -> Optional[Code]: ...
     def use_code(self, code: Code, patient_id: UUID) -> None: ...
+    def listings(self) -> list[Listing]: ...
+    def get_listing(self, physician_id: UUID) -> Optional[Listing]: ...
+    def save_listing(self, physician_id: UUID, data: ListingIn) -> Listing: ...
+    def approve_listing(self, physician_id: UUID, approved: bool) -> None: ...
+    def add_request(self, patient_id: UUID, physician_id: UUID, message: Optional[str]) -> Optional[CareRequest]:
+        """None if the patient has an open request already."""
+        ...
+    def last_request(self, patient_id: UUID) -> Optional[CareRequest]: ...
+    def request_by_code(self, code: str) -> Optional[CareRequest]: ...
+    def waiting_requests(self, physician_id: UUID) -> list[CareRequest]:
+        """Oldest first."""
+        ...
+    def change_request(self, request_id: UUID, old: str, new: str, code: Optional[str] = None) -> Optional[CareRequest]:
+        """None if it is no longer in the status `old`."""
+        ...
     def add_consent(self, user_id: UUID, type_: str, text_version: str) -> UUID: ...
     def has_consent(self, user_id: UUID, type_: str) -> bool: ...
     def withdraw_consent(self, user_id: UUID, type_: str) -> None: ...
@@ -186,6 +214,8 @@ class MemoryRepo:
         self.advice: list[Advice] = []
         self.therapies: dict[UUID, list[Therapy]] = {}
         self.suggestions: list[Suggestion] = []
+        self.listing: dict[UUID, Listing] = {}
+        self.requests: list[CareRequest] = []
 
     # users
     def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
@@ -198,7 +228,47 @@ class MemoryRepo:
 
     def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str,
                        specialty: Optional[str] = None, workplace: Optional[str] = None) -> User:
-        return self.add_user(role, name, user_id)
+        user = self.add_user(role, name, user_id)
+        user.workplace = workplace
+        return user
+
+    # search for a physician
+    def listings(self) -> list[Listing]:
+        return list(self.listing.values())
+
+    def get_listing(self, physician_id: UUID) -> Optional[Listing]:
+        return self.listing.get(physician_id)
+
+    def save_listing(self, physician_id: UUID, data: ListingIn) -> Listing:
+        old = self.listing.get(physician_id)
+        self.listing[physician_id] = Listing(**data.model_dump(), physician_id=physician_id, name=self.users[physician_id].name,
+                                             approved=bool(old and old.approved))
+        return self.listing[physician_id]
+
+    def approve_listing(self, physician_id: UUID, approved: bool) -> None:
+        self.listing[physician_id].approved = approved
+
+    def add_request(self, patient_id: UUID, physician_id: UUID, message: Optional[str]) -> Optional[CareRequest]:
+        if any(r.patient_id == patient_id and r.status in ("waiting", "accepted") for r in self.requests):
+            return None
+        self.requests.append(CareRequest(uuid4(), patient_id, physician_id, message, utcnow()))
+        return replace(self.requests[-1])
+
+    def last_request(self, patient_id: UUID) -> Optional[CareRequest]:
+        return next((replace(r) for r in reversed(self.requests) if r.patient_id == patient_id), None)
+
+    def request_by_code(self, code: str) -> Optional[CareRequest]:
+        return next((replace(r) for r in self.requests if r.code == code), None)
+
+    def waiting_requests(self, physician_id: UUID) -> list[CareRequest]:
+        return [replace(r) for r in self.requests if r.physician_id == physician_id and r.status == "waiting"]
+
+    def change_request(self, request_id: UUID, old: str, new: str, code: Optional[str] = None) -> Optional[CareRequest]:
+        for r in self.requests:
+            if r.id == request_id and r.status == old:
+                r.status, r.code = new, code or r.code
+                return replace(r)
+        return None
 
     # care plans
     def create_care_plan(self, physician_id: UUID, plan: CarePlanIn) -> tuple[Link, Code]:
@@ -281,7 +351,7 @@ class MemoryRepo:
     def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading:
         now = utcnow()
         out = ReadingOut(id=uuid4(), value_mgdl=checked.value_mgdl, range_flag=checked.range_flag, original_unit=checked.original_unit,
-                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=now, alerts=alerts,
+                         context=checked.context, meal_name=checked.meal_name, source=entry.source, measured_at=entry.measured_at, created_at=now, alerts=alerts,
                          meals=entry.meals, exercise=entry.exercise, insulin=entry.insulin, notes=entry.notes)
         s = StoredReading(out, patient_id, any(a.severity.value == "critical" for a in alerts))
         self.stored.append(s)

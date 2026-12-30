@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from ..models import Context, MeterFlag, RangeFlag, ReadingIn, Unit
+from ..models import Context, MealName, MeterFlag, RangeFlag, ReadingIn, Unit
 
 MIN_MGDL = 1
 MAX_MGDL = 1500
@@ -41,6 +41,7 @@ class CheckedReading:
     original_unit: Unit
     context: Context
     is_extreme: bool  # → critical alert (FR-10 b, c)
+    meal_name: Optional[MealName] = None
 
 
 def to_mgdl(value: float, unit: Unit) -> float:
@@ -73,11 +74,12 @@ def check_reading(entry: ReadingIn, now: Optional[datetime] = None, local_tz=tim
         raise EntryError("time_too_old", "Readings older than 30 days cannot be added.")
 
     context = entry.context or infer_context(measured.astimezone(local_tz), bool(entry.meals))
+    meal = entry.meal_name if context in (Context.pre_meal, Context.post_meal) else None
 
     # (c) HI / LO shown by the meter
     if entry.meter_flag is not None:
         flag = RangeFlag.above_range if entry.meter_flag == MeterFlag.HI else RangeFlag.below_range
-        return CheckedReading(None, flag, entry.unit, context, is_extreme=True)
+        return CheckedReading(None, flag, entry.unit, context, is_extreme=True, meal_name=meal)
 
     # (d) unit conversion, then (a) plausibility
     value = to_mgdl(entry.value, entry.unit)
@@ -89,4 +91,4 @@ def check_reading(entry: ReadingIn, now: Optional[datetime] = None, local_tz=tim
     if extreme and not entry.confirmed_extreme:
         raise EntryError("confirm_extreme", f"Are you sure? {value:g} mg/dL")
 
-    return CheckedReading(value, RangeFlag.none, entry.unit, context, is_extreme=extreme)
+    return CheckedReading(value, RangeFlag.none, entry.unit, context, is_extreme=extreme, meal_name=meal)

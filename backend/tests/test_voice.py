@@ -199,3 +199,8 @@ def test_service_errors(reply):
     ai = GroqGeminiServices("k", "k", "m", "m", httpx.MockTransport(answer))
     with pytest.raises(AIUnavailable):
         asyncio.run(ai.transcribe(b"abc", "m4a"))
+
+
+def test_the_named_meal_is_filled_in(client, people, use_ai):
+    use_ai(FakeAI(AR, [voice_answer(reading={"meal_name": "lunch"})]))
+    assert send(client, people).json()["draft"]["reading"]["meal_name"] == "lunch"

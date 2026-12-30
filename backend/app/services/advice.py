@@ -67,6 +67,7 @@ def ai_data(rows: list[ReportRow], tz: ZoneInfo) -> str:
 
     return json.dumps({"abnormal_readings": [{
         "no": i, "time": r.measured_at.astimezone(tz).strftime("%Y-%m-%d %H:%M"), "type": r.direction, "context": r.context.value,
+        **({"meal": r.meal_name.value} if r.meal_name else {}),
         "glucose_mgdl": r.value_mgdl if r.value_mgdl is not None else "meter showed " + ("LO" if r.direction == "low" else "HI"),
         "recorded_before": [event(e) for e in r.events if e.kind in ("meal", "exercise")],
     } for i, r in enumerate(rows, 1)]}, ensure_ascii=False)

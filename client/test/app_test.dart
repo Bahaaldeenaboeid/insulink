@@ -87,7 +87,7 @@ void main() {
 
   testWidgets('the plan and price are shown before joining (FR-03)', (t) async {
     await open(t);
-    await press(t, 'Join my physician');
+    await press(t, 'I have a code from my physician');
     await t.enterText(field('Code'), 'WRONG234');
     await press(t, 'Show the plan');
     expect(has('not valid'), findsOneWidget);

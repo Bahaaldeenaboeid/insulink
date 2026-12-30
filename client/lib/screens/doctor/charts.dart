@@ -157,7 +157,7 @@ class GlucoseChart extends StatelessWidget {
     return [
       ltr(r.valueMgdl == null ? r.display : '${plain(r.valueMgdl!)} mg/dL'),
       '${fmtDay(c, r.at)} · ${fmtTime(c, r.at)}',
-      s(r.context),
+      s(r.check),
       if (unusual.contains(r.id)) s('unusual'),
       for (final m in r.meals) m.description,
     ].join('\n');

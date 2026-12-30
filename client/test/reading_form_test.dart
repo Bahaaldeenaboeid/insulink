@@ -156,6 +156,28 @@ void main() {
     expect(server.posted[save]!.single['insulin'], isEmpty);
   });
 
+  testWidgets('a check before or after eating names its meal', (t) async {
+    await open(t);
+    await t.enterText(find.byKey(const ValueKey('glucose')), '120');
+    await tap(t, find.text(ar('bedtime')));
+    expect(find.text(ar('which_meal')), findsNothing);
+    await tap(t, find.text(ar('post_meal')));
+    expect(find.text(ar('which_meal')), findsOneWidget);
+    await tap(t, find.text(ar('breakfast')));
+    await tap(t, find.text(ar('save')));
+    final e = server.posted[save]!.single;
+    expect((e['context'], e['meal_name']), ('post_meal', 'breakfast'));
+  });
+
+  testWidgets('another meal is saved without a name', (t) async {
+    await open(t);
+    await t.enterText(find.byKey(const ValueKey('glucose')), '120');
+    await tap(t, find.text(ar('post_meal')));
+    await tap(t, find.text(ar('other_meal')));
+    await tap(t, find.text(ar('save')));
+    expect(server.posted[save]!.single.containsKey('meal_name'), isFalse);
+  });
+
   testWidgets('adding the meal after the dose does not turn the check into one after the meal', (t) async {
     await open(t);
     await t.enterText(find.byKey(const ValueKey('glucose')), '120');

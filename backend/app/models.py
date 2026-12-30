@@ -28,6 +28,13 @@ class Context(str, Enum):
     other = "other"
 
 
+class MealName(str, Enum):
+    """The meal of a check before or after eating."""
+    breakfast = "breakfast"
+    lunch = "lunch"
+    dinner = "dinner"
+
+
 class Source(str, Enum):
     text = "text"
     voice = "voice"
@@ -110,6 +117,7 @@ class ReadingIn(BaseModel):
     meter_flag: Optional[MeterFlag] = None
     unit: Unit = Unit.mgdl
     context: Optional[Context] = None
+    meal_name: Optional[MealName] = None  # used only before or after a meal
     measured_at: datetime
     source: Source = Source.text
     confirmed_extreme: bool = False
@@ -148,6 +156,7 @@ class ReadingDraft(BaseModel):
     meter_flag: Optional[MeterFlag] = None
     range_flag: RangeFlag = RangeFlag.none
     context: Optional[Context] = None
+    meal_name: Optional[MealName] = None  # only if the patient said it
     measured_at: datetime
     time_found: bool  # False = nothing was said about the time, so the current time is proposed
 
@@ -221,6 +230,7 @@ class ReadingOut(BaseModel):
     range_flag: RangeFlag
     original_unit: Unit
     context: Context
+    meal_name: Optional[MealName] = None
     source: Source
     measured_at: datetime
     created_at: datetime
@@ -377,6 +387,70 @@ class ProfileIn(BaseModel):
         return self
 
 
+# ---------------------------------------------------------------------------
+# Search for a physician, and requests (routers/directory.py)
+# ---------------------------------------------------------------------------
+class Specialty(str, Enum):
+    endocrinology = "endocrinology"
+    internal = "internal"
+    pediatric = "pediatric"
+    family = "family"
+    other = "other"
+
+
+class Governorate(str, Enum):
+    jenin = "jenin"
+    tubas = "tubas"
+    tulkarm = "tulkarm"
+    nablus = "nablus"
+    qalqilya = "qalqilya"
+    salfit = "salfit"
+    ramallah = "ramallah"
+    jericho = "jericho"
+    jerusalem = "jerusalem"
+    bethlehem = "bethlehem"
+    hebron = "hebron"
+    north_gaza = "north_gaza"
+    gaza = "gaza"
+    deir_al_balah = "deir_al_balah"
+    khan_yunis = "khan_yunis"
+    rafah = "rafah"
+
+
+class ListingIn(BaseModel):
+    """What patients see about a physician."""
+    specialty: Specialty
+    governorate: Governorate
+    workplace: str = Field(min_length=1, max_length=200)
+    about: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    listed: bool = True
+
+
+class Listing(ListingIn):
+    physician_id: UUID
+    name: str
+    approved: bool = False
+
+
+class CareRequestIn(BaseModel):
+    physician_id: UUID
+    message: Optional[str] = Field(default=None, min_length=1, max_length=300)
+
+
+class CareRequestOut(BaseModel):
+    status: str  # waiting | accepted | declined | expired
+    physician_name: str
+    created_at: datetime
+    code: Optional[str] = None  # accepted: opens the offered care plan
+
+
+class WaitingRequest(BaseModel):
+    id: UUID
+    patient_name: str
+    message: Optional[str]
+    created_at: datetime
+
+
 class ConsentIn(BaseModel):
     """Consent to the AI services abroad (SRS 8.3). The other consents are given at sign-up and when joining."""
     type: str = Field(pattern="^cross_border$")
@@ -422,6 +496,7 @@ class ReportRow(BaseModel):
     value_mgdl: Optional[float]
     range_flag: RangeFlag
     context: Context
+    meal_name: Optional[MealName] = None
     source: Source
     direction: str  # low | high
     severity: Severity

@@ -116,14 +116,19 @@ Patient app (in `client/`): `flutter analyze` and `flutter test`.
 Row-level security tests (plain PostgreSQL):
 
 ```bash
-psql -d rls_test -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_advice.sql -f supabase/tests/rls_test.sql
+psql -d rls_test -f supabase/tests/auth_stub.sql -f supabase/migrations/0001_init.sql -f supabase/migrations/0002_advice.sql -f supabase/migrations/0003_meal_name.sql -f supabase/migrations/0004_doctor_search.sql -f supabase/tests/rls_test.sql
 ```
 
 GitHub Actions runs all of these on every push (`.github/workflows/ci.yml`).
 
+## Approve physicians for the doctor search
+
+Patients can find a physician only after the team has checked who it is. In `backend/`, `python approve_physician.py` shows who is
+waiting, `python approve_physician.py doctor@example.com` approves, and `--remove` before the email takes the approval back.
+
 ## Set up Supabase and Render
 
-1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`, then `supabase/migrations/0002_advice.sql`.
+1. **Supabase:** create a project → SQL Editor → paste and run `supabase/migrations/0001_init.sql`, then `0002_advice.sql`, `0003_meal_name.sql` and `0004_doctor_search.sql` from the same folder, in this order.
    Do **not** run `supabase/tests/auth_stub.sql` on Supabase.
 2. **Supabase:** Authentication → URL Configuration → set *Site URL* to the address of the web app (step 3), so that the
    confirmation email leads back to it.

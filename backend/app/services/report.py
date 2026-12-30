@@ -78,7 +78,7 @@ def build(readings: list[ReadingOut], start: datetime) -> tuple[list[ReportRow],
         low = is_low(r)
         before = [e for e in events if r.measured_at - WINDOWS[e.kind] <= e.at <= r.measured_at]
         rows.append(ReportRow(reading_id=r.id, measured_at=r.measured_at, value_mgdl=r.value_mgdl, range_flag=r.range_flag,
-                              context=r.context, source=r.source, direction="low" if low else "high",
+                              context=r.context, meal_name=r.meal_name, source=r.source, direction="low" if low else "high",
                               severity=min((a.severity for a in r.alerts), key=SEVERITIES.index),
                               reviewed=all(a.reviewed for a in r.alerts), events=before, reasons=_reasons(low, before)))
     lows = sum(r.direction == "low" for r in rows)
@@ -98,7 +98,8 @@ def ai_data(rows: list[ReportRow], stats: ReportStats, tz: ZoneInfo) -> str:
         "readings_in_period": stats.readings, "abnormal_readings": stats.abnormal, "low_readings": stats.low, "high_readings": stats.high,
         "abnormal": [{
             "time": when(r.measured_at), "glucose_mgdl": r.value_mgdl if r.value_mgdl is not None else "meter showed " + ("LO" if r.direction == "low" else "HI"),
-            "type": r.direction, "severity": r.severity.value, "context": r.context.value, "possible_reasons": r.reasons,
+            "type": r.direction, "severity": r.severity.value, "context": r.context.value,
+            **({"meal": r.meal_name.value} if r.meal_name else {}), "possible_reasons": r.reasons,
             "recorded_before": [{"what": e.kind, "time": when(e.at), "name": e.text,
                                  **({"amount": e.amount, "unit": unit[e.kind]} if e.amount is not None else {})}
                                 for e in r.events if e.kind != "note"],

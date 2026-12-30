@@ -208,3 +208,17 @@ def test_unusual_needs_30_readings_over_2_weeks(client, people):
     r = client.get(f"/api/v1/patients/{people['X'].id}/unusual", headers=people["h"]["A"])
     assert r.json() == {"status": "not_enough_data", "reading_ids": []}
     assert client.get(f"/api/v1/patients/{people['X'].id}/unusual", headers=people["h"]["B"]).status_code == 403
+
+
+def test_the_meal_of_a_check_is_kept_and_shown_in_the_report(client, people):
+    link(client, people)
+    limits(client, people)
+    named = add(client, people, 290, 10, context="post_meal", meal_name="breakfast")
+    assert named["meal_name"] == "breakfast"
+    assert add(client, people, 290, 20, context="post_meal")["meal_name"] is None  # another meal, or an older app
+    assert add(client, people, 290, 30, context="bedtime", meal_name="dinner")["meal_name"] is None  # not about a meal
+    rows = report(client, people).json()["rows"]
+    assert [(r["context"], r["meal_name"]) for r in rows] == [("post_meal", "breakfast"), ("post_meal", None), ("bedtime", None)]
+    bad = client.post("/api/v1/entries/readings", headers=people["h"]["X"],
+                      json={"value": 120, "context": "pre_meal", "meal_name": "party", "measured_at": now_iso()})
+    assert bad.status_code == 400

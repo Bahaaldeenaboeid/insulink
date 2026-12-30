@@ -26,6 +26,11 @@ insert into advice (patient_id, physician_id, category, draft, message, status, 
   ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1', 'food', 'draft words', null, 'draft', null),
   ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1', 'food', 'draft words', 'approved words', 'approved', now());
 
+insert into physician_listings (physician_id, specialty, governorate, workplace) values
+  ('00000000-0000-0000-0000-0000000000a1', 'endocrinology', 'bethlehem', 'Clinic A');
+insert into care_requests (patient_id, physician_id) values
+  ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1');
+
 create or replace function pg_temp.expect(label text, ok boolean) returns void language plpgsql as $$
 begin
   if not ok then raise exception 'FAILED: %', label; end if;
@@ -41,6 +46,16 @@ select pg_temp.expect('physician A sees only own patient', (select count(*) from
 select pg_temp.expect('physician A sees suggestion of X', (select count(*) from suggestions) = 1);
 select pg_temp.expect('physician A sees advice of X', (select count(*) from advice) = 2);
 select pg_temp.expect('audit log not readable', (select count(*) from audit_log) = 0);
+
+-- a physician cannot approve themselves
+update physician_listings set approved_at = now();
+do $$ begin
+  insert into physician_listings (physician_id, specialty, governorate, workplace, approved_at)
+    values ('00000000-0000-0000-0000-0000000000a1', 'other', 'gaza', 'x', now());
+  raise exception 'FAILED: physician could approve themselves';
+exception when insufficient_privilege then raise notice 'ok: physician cannot approve themselves';
+end $$;
+select pg_temp.expect('requests are read only through the backend', (select count(*) from care_requests) = 0);
 
 -- ---- as patient X
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', false);
@@ -82,6 +97,7 @@ end $$;
 
 -- ---- data checks
 reset role;
+select pg_temp.expect('listing still not approved', (select approved_at is null from physician_listings));
 do $$ begin
   insert into glucose_readings (patient_id, value_mgdl, context, source, measured_at)
     values ('00000000-0000-0000-0000-0000000000c1', 650, 'other', 'text', now());

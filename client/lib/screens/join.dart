@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../app_state.dart';
 import '../config.dart';
 import '../models.dart';
@@ -8,16 +9,31 @@ import '../widgets.dart';
 
 /// Enter the physician's code, see the plan and price, then accept (FR-03).
 class JoinScreen extends StatefulWidget {
-  const JoinScreen({super.key});
+  const JoinScreen({super.key, this.code});
+  final String? code; // from an accepted request
   @override
   State<JoinScreen> createState() => _JoinScreenState();
 }
 
 class _JoinScreenState extends State<JoinScreen> {
   final _form = GlobalKey<FormState>();
-  final _code = TextEditingController();
+  late final _code = TextEditingController(text: widget.code);
   CarePlan? _plan;
   bool _agree = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.code != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await _preview();
+        } on ApiError catch (e) {
+          if (mounted) showError(context, e); // the button tries again
+        }
+      });
+    }
+  }
 
   String get _clean => _code.text.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
 
@@ -52,8 +68,8 @@ class _JoinScreenState extends State<JoinScreen> {
       body: Form(
         key: _form,
         child: PageBody(children: [
-          Text(s('join_help')),
-          TextFormField(
+          if (widget.code == null) Text(s('join_help')),
+          if (widget.code == null) TextFormField(
             controller: _code,
             decoration: InputDecoration(labelText: s('code')),
             textCapitalization: TextCapitalization.characters,

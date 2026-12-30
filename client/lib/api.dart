@@ -225,6 +225,19 @@ class Api {
   Future<void> join(String code, String consentVersion) => _call('POST', '/links/join',
       {'code': code, 'accept_plan_and_price': true, 'consent_text_version': consentVersion});
 
+  // ---------------- search for a physician
+  Future<List<Doctor>> doctors() async => [for (final j in await _list('/doctors')) Doctor.fromJson(j)];
+
+  Future<CareRequest?> careRequest() async {
+    final j = (await _call('GET', '/me/care-request'))['request'];
+    return j == null ? null : CareRequest.fromJson(j);
+  }
+
+  Future<void> sendRequest(String physician, String? note) =>
+      _call('POST', '/me/care-request', {'physician_id': physician, 'message': ?note});
+
+  Future<void> takeRequestBack() => _call('DELETE', '/me/care-request');
+
   /// The price the patient saw: the server refuses if there is a newer one.
   Future<void> acceptPrice(CarePlan p) =>
       _call('POST', '/me/care-plan/accept-price', {'amount': p.amount, 'currency': p.currency, 'period': p.period});
@@ -264,6 +277,22 @@ class Api {
   /// The new plan with the one-time code for the patient (FR-02).
   Future<DoctorPatient> addPatient(Map<String, dynamic> plan) async =>
       DoctorPatient.fromJson(await _call('POST', '/physician/patients', plan));
+
+  Future<List<WaitingRequest>> requests() async => [for (final j in await _list('/physician/requests')) WaitingRequest.fromJson(j)];
+  Future<void> acceptRequest(String id, Map<String, dynamic> plan) => _call('POST', '/physician/requests/$id/accept', plan);
+  Future<void> declineRequest(String id) => _call('POST', '/physician/requests/$id/decline');
+
+  Future<({Doctor? page, bool approved, bool listed, String? workplace})> myListing() async {
+    final j = await _call('GET', '/physician/listing'), l = j['listing'];
+    return (
+      page: l == null ? null : Doctor.fromJson(l),
+      approved: l?['approved'] == true,
+      listed: l == null || l['listed'] == true,
+      workplace: j['workplace'] as String?,
+    );
+  }
+
+  Future<void> saveListing(Map<String, dynamic> page) => _call('PUT', '/physician/listing', page);
 
   Future<void> changePlan(String linkId, Map<String, dynamic> changes) => _call('PATCH', '/links/$linkId', changes);
 

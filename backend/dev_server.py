@@ -38,7 +38,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import deps  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import CarePlanIn, Role, RuleIn, TherapyIn, ThresholdsIn  # noqa: E402
+from app.models import CarePlanIn, Role, ListingIn, RuleIn, TherapyIn, ThresholdsIn  # noqa: E402
 from app.repo import Link, MemoryRepo  # noqa: E402
 from app.services.ai_client import GroqGeminiServices  # noqa: E402
 from app.services.foods import read_table  # noqa: E402
@@ -47,6 +47,7 @@ from app.services.therapy import Rules  # noqa: E402
 PORT = int(os.getenv("PORT", "8000"))
 DEMO_DOCTOR = ("doctor@demo.test", "demo-doctor")  # work only on this local demo server
 DEMO_PATIENT = ("patient@demo.test", "demo-patient")
+DEMO_NEW_PATIENT = ("new-patient@demo.test", "demo-patient")  # to try the doctor search
 accounts: dict[str, dict] = {}  # email -> {id, password}
 refresh_tokens: dict[str, str] = {}  # token -> email
 
@@ -69,6 +70,12 @@ deps._repo = repo
 for row in read_table():
     repo.add_food(row["name_ar"], row["name_en"], row["portion"], float(row["carbs_g"]))
 doctor = repo.add_user(Role.physician, "د. تجريبي")
+for user, row in ((doctor, ("endocrinology", "bethlehem", "عيادة تجريبية أ", "أتابع مرضى السكري من النوع الأول. (بيانات تجريبية)")),
+                  (repo.add_user(Role.physician, "د. سارة (تجريبي)"), ("pediatric", "ramallah", "عيادة تجريبية ب", None)),
+                  (repo.add_user(Role.physician, "د. خالد (تجريبي)"), ("internal", "hebron", "عيادة تجريبية ج", "أستقبل المرضى الجدد. (بيانات تجريبية)")),
+                  (repo.add_user(Role.physician, "د. ليلى (تجريبي)"), ("endocrinology", "nablus", "عيادة تجريبية د", None))):
+    repo.save_listing(user.id, ListingIn(specialty=row[0], governorate=row[1], workplace=row[2], about=row[3]))
+    repo.approve_listing(user.id, True)
 
 
 class DemoAI(GroqGeminiServices):
@@ -87,7 +94,7 @@ class DemoAI(GroqGeminiServices):
             return json.dumps({"value": {"found": True, "value": 142}, "unit": {"found": True, "value": "mg/dL"},
                                "date": missing, "time": missing, "range_flag": missing})
         maqluba = re.search(r"^(\d+) \| مقلوبة", prompt, re.M)  # its row in the food table
-        return json.dumps({"reading": {"value": 185, "unit": None, "meter_flag": None, "context": "post_meal", "measured_at": None},
+        return json.dumps({"reading": {"value": 185, "unit": None, "meter_flag": None, "context": "post_meal", "meal_name": "lunch", "measured_at": None},
                            "meals": [{"description": "مقلوبة", "portion": "صحن", "portions": 1, "food_ref": maqluba and int(maqluba[1]), "carbs_g_said": None, "eaten_at": None}],
                            "exercise": {"type": "مشي", "duration_min": 30, "intensity": None, "started_at": None},
                            "insulin": [{"kind": "rapid", "units": None, "taken_at": None}],
@@ -174,6 +181,9 @@ def fill_with_invented_data() -> None:
     """The two demo accounts and four weeks of invented readings, entered through the real API."""
     accounts[DEMO_DOCTOR[0]] = {"id": str(doctor.id), "password": DEMO_DOCTOR[1]}
     accounts[DEMO_PATIENT[0]] = {"id": str(uuid4()), "password": DEMO_PATIENT[1]}
+    accounts[DEMO_NEW_PATIENT[0]] = {"id": str(uuid4()), "password": DEMO_NEW_PATIENT[1]}  # has no physician yet
+    new = TestClient(app, headers={"Authorization": "Bearer " + session(DEMO_NEW_PATIENT[0])["access_token"]})
+    new.post("/api/v1/me/profile", json={"role": "patient", "full_name": "مريض جديد (تجريبي)", "accept_processing": True, "consent_text_version": "1.0"}).raise_for_status()
     api = TestClient(app, headers={"Authorization": "Bearer " + session(DEMO_PATIENT[0])["access_token"]})
 
     def post(path: str, body: dict) -> None:
@@ -191,6 +201,8 @@ def fill_with_invented_data() -> None:
             if at > now:
                 continue
             body = {"value": round(rng.gauss(usual, 22)), "context": context, "measured_at": at.isoformat(), "confirmed_extreme": True}
+            if context in ("pre_meal", "post_meal"):
+                body["meal_name"] = "lunch"
             if context == "post_meal":
                 body["meals"] = [{"description": rng.choice(["مقلوبة", "مسخّن", "شوربة عدس"]), "carbs_g": rng.randrange(45, 90, 5),
                                   "eaten_at": (at - timedelta(minutes=90)).isoformat()}]

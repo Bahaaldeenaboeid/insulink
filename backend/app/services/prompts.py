@@ -16,7 +16,8 @@ Rules:
 
 reading: the glucose value (السكر). unit only if said, else null. meter_flag is HI or LO only if the patient says the
   meter showed HI/LO instead of a number. context: fasting (صايم / عالريق), pre_meal (قبل الأكل), post_meal (بعد الأكل),
-  bedtime (قبل النوم), night (بالليل / الفجر), or null.
+  bedtime (قبل النوم), night (بالليل / الفجر), or null. meal_name only if the patient names the meal of a check before or
+  after eating: breakfast (الفطور / الترويقة), lunch (الغدا), dinner (العشا); else null. "بعد الغدا" is post_meal and lunch.
 meals: one item per dish. portion is the patient's words ("صحن", "رغيفين"). portions is the amount as a number of the
   table's standard portion (half = 0.5), or null if it cannot be compared. food_ref is the number of the
   matching row in the food table, or null if no row matches. carbs_g_said only if the patient said the grams.
@@ -79,7 +80,7 @@ def _obj(**props) -> dict:
 VOICE_SCHEMA = _obj(
     reading=_obj(value=_n("NUMBER"), unit=_n("STRING", enum=["mg/dL", "mmol/L"]), meter_flag=_n("STRING", enum=["HI", "LO"]),
                  context=_n("STRING", enum=["fasting", "pre_meal", "post_meal", "bedtime", "night", "other"]),
-                 measured_at=_n("STRING")),
+                 meal_name=_n("STRING", enum=["breakfast", "lunch", "dinner"]), measured_at=_n("STRING")),
     meals={"type": "ARRAY", "items": _obj(description={"type": "STRING"}, portion=_n("STRING"), portions=_n("NUMBER"),
                                           food_ref=_n("INTEGER"), carbs_g_said=_n("NUMBER"), eaten_at=_n("STRING"))},
     exercise={**_obj(type={"type": "STRING"}, duration_min=_n("INTEGER"),

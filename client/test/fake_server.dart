@@ -106,6 +106,8 @@ class FakeServer {
   List<Map<String, dynamic>> advice = [], newDrafts = [], myAdvice = [];
   String draftStatus = 'ready';
   List<Map<String, dynamic>> notifications = []; // newest first
+  List<Map<String, dynamic>> doctors = [], waitingRequests = [];
+  Map<String, dynamic>? careRequest, listing;
   List<Map<String, dynamic>> therapy = [], suggestions = []; // newest first
   String checkStatus = 'no_change';
   List<Map<String, dynamic>> foods = [];
@@ -219,6 +221,20 @@ class FakeServer {
       return http.Response('', 204); // mark reviewed
     }
     switch (path.replaceFirst('/api/v1', '')) {
+      case '/doctors':
+        return http.Response.bytes(utf8.encode(jsonEncode(doctors)), 200);
+      case '/me/care-request':
+        if (r.method == 'POST') careRequest = {'status': 'waiting', 'physician_name': 'Dr. A', 'code': null};
+        if (r.method == 'DELETE') careRequest = null;
+        return r.method == 'DELETE' ? http.Response('', 204) : json({'request': careRequest});
+      case '/physician/requests':
+        return http.Response.bytes(utf8.encode(jsonEncode(waitingRequests)), 200);
+      case '/physician/requests/q/accept' || '/physician/requests/q/decline':
+        waitingRequests.clear();
+        return http.Response('', 204);
+      case '/physician/listing':
+        if (r.method == 'PUT') listing = {...body, 'physician_id': 'd', 'name': 'Dr. A', 'approved': false};
+        return r.method == 'PUT' ? json(listing!) : json({'listing': listing, 'workplace': 'Clinic A'});
       case '/notifications':
         return http.Response.bytes(utf8.encode(jsonEncode(notifications)), 200);
       case '/notifications/read':

@@ -38,6 +38,8 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   String? _unit;
   DateTime _at = DateTime.now();
   String? _context; // null = use the suggestion
+  static const _otherMeal = 'other_meal';
+  String? _mealName; // null = use the suggestion
   final _meals = <Meal>[];
   final _insulin = <Insulin>[];
   Exercise? _exercise;
@@ -88,6 +90,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   }
 
   String get _shownContext => _context ?? suggestContext(_at, hasMeal: _meals.isNotEmpty);
+  String get _shownMeal => _mealName ?? suggestMeal(_at, _shownContext);
   bool get _dirty =>
       _value.text.isNotEmpty || _meter != null || _note.text.isNotEmpty || _meals.isNotEmpty || _insulin.isNotEmpty || _exercise != null;
 
@@ -137,6 +140,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
     _value.text = r['value'] == null ? '' : plain(r['value']);
     _unit = r['unit'];
     _at = DateTime.parse(r['measured_at']).toLocal();
+    if (source == 'voice') _mealName = r['meal_name'];
     if (source == 'voice') _context = r['context']; // a photo says nothing about meals: keep the choice or the suggestion
   }
 
@@ -194,6 +198,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
         if (_meter == null) 'value': parseNumber(_value.text) else 'meter_flag': _meter,
         'unit': _unit,
         'context': _shownContext,
+        if (isAboutMeal(_shownContext) && _shownMeal != _otherMeal) 'meal_name': _shownMeal,
         'measured_at': isoUtc(_at),
         'source': _source,
         if (_usesAi) 'confirmed': true, // the patient saw the draft and pressed Save (BR-03)
@@ -418,7 +423,14 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
             for (final c in contexts)
               ChoiceChip(label: Text(s(c)), selected: c == _shownContext, onSelected: (_) => setState(() => _context = c)),
           ]),
-          if (_context == null) Text(s('suggested'), style: Theme.of(context).textTheme.bodySmall),
+          if (isAboutMeal(_shownContext)) ...[
+            Text(s('which_meal'), style: Theme.of(context).textTheme.titleSmall),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final m in [...mealNames, _otherMeal])
+                ChoiceChip(label: Text(s(m)), selected: m == _shownMeal, onSelected: (_) => setState(() => _mealName = m)),
+            ]),
+          ],
+          if (_context == null || (isAboutMeal(_shownContext) && _mealName == null)) Text(s('suggested'), style: Theme.of(context).textTheme.bodySmall),
         ]),
         FormField<bool>(
           key: const ValueKey('insulin'),

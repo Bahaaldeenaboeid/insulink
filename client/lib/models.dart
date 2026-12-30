@@ -12,6 +12,18 @@ String suggestContext(DateTime local, {bool hasMeal = false}) {
   return 'other';
 }
 
+const mealNames = ['breakfast', 'lunch', 'dinner'];
+bool isAboutMeal(String context) => context == 'pre_meal' || context == 'post_meal';
+
+/// The likely meal of a check before or after eating; the patient can change it. After a meal, it was about 2 hours earlier.
+String suggestMeal(DateTime local, String context) {
+  final hour = local.subtract(Duration(hours: context == 'post_meal' ? 2 : 0)).hour;
+  return hour >= 4 && hour < 11 ? 'breakfast' : (hour >= 11 && hour < 17 ? 'lunch' : 'dinner');
+}
+
+/// The text key of a check, for example "after breakfast".
+String checkKey(String context, String? mealName) => mealName == null ? context : '${context}_$mealName';
+
 /// Reads a number typed with Western or Arabic digits, and with "." "," or "٫" as the decimal mark.
 double? parseNumber(String text) {
   final out = StringBuffer();
@@ -49,6 +61,47 @@ String simpleWords(String text) => RegExp(r'[\p{L}\p{N}]+', unicode: true)
     .map((m) => m[0]!)
     .map((w) => w.startsWith('ال') && w.length > 4 ? w.substring(2) : w)
     .join(' ');
+
+const specialties = ['endocrinology', 'internal', 'pediatric', 'family', 'other'];
+const governorates = [
+  'jenin', 'tubas', 'tulkarm', 'nablus', 'qalqilya', 'salfit', 'ramallah', 'jericho', 'jerusalem', 'bethlehem', 'hebron',
+  'north_gaza', 'gaza', 'deir_al_balah', 'khan_yunis', 'rafah', //
+];
+
+/// What patients see about a physician.
+class Doctor {
+  Doctor.fromJson(Map<String, dynamic> j)
+      : id = j['physician_id'],
+        name = j['name'],
+        specialty = j['specialty'],
+        governorate = j['governorate'],
+        workplace = j['workplace'],
+        about = j['about'];
+  final String id, name, specialty, governorate, workplace;
+  final String? about;
+}
+
+/// The patient's request to a physician: waiting, accepted, declined or expired.
+class CareRequest {
+  CareRequest.fromJson(Map<String, dynamic> j)
+      : status = j['status'],
+        physician = j['physician_name'],
+        code = j['code'];
+  final String status, physician;
+  final String? code; // accepted: opens the offered plan
+}
+
+/// A patient who asked the physician for care.
+class WaitingRequest {
+  WaitingRequest.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        name = j['patient_name'],
+        message = j['message'],
+        at = _time(j['created_at'])!;
+  final String id, name;
+  final String? message;
+  final DateTime at;
+}
 
 /// One standard portion from the Palestinian food table (FR-07).
 class Food {
@@ -138,6 +191,7 @@ class Reading {
         flag = j['range_flag'],
         unit = j['original_unit'],
         context = j['context'],
+        mealName = j['meal_name'],
         source = j['source'],
         at = _time(j['measured_at'])!,
         alerts = (j['alerts'] as List).cast<Map<String, dynamic>>(),
@@ -149,6 +203,8 @@ class Reading {
 
   final double? valueMgdl;
   final String id, flag, unit, context, source;
+  final String? mealName;
+  String get check => checkKey(context, mealName);
   final DateTime at;
   final List<Map<String, dynamic>> alerts;
   final List<Instruction> instructions;
@@ -281,7 +337,7 @@ class ReportRow {
   ReportRow.fromJson(Map<String, dynamic> j)
       : at = _time(j['measured_at'])!,
         value = j['range_flag'] == 'above_range' ? 'HI' : (j['range_flag'] == 'below_range' ? 'LO' : plain(j['value_mgdl'])),
-        context = j['context'],
+        check = checkKey(j['context'], j['meal_name']),
         source = j['source'],
         status = j['severity'] == 'watch'
             ? GlucoseStatus.postMeal
@@ -294,7 +350,7 @@ class ReportRow {
         events = [for (final e in j['events']) ReportEvent.fromJson(e)],
         reasons = (j['reasons'] as List).cast<String>();
   final DateTime at;
-  final String value, context, source;
+  final String value, check, source;
   final GlucoseStatus status;
   final List<ReportEvent> events;
   final List<String> reasons;

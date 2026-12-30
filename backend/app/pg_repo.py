@@ -14,9 +14,9 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
-from .models import (Advice, AdviceDraft, AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
+from .models import (Advice, AdviceDraft, AlertOut, CarePlanIn, DeliveryIn, ExerciseIn, InsulinIn, Listing, ListingIn, MealIn, NoteIn, PriceIn, ReadingIn, ReadingOut,
                      Role, Rule, RuleIn, Suggestion, SuggestionDraft, Therapy, TherapyIn, Thresholds, ThresholdsIn)
-from .repo import SUGGESTION_LIFETIME, Code, EntryInfo, Food, Link, Overview, StoredReading, User, new_code, utcnow
+from .repo import SUGGESTION_LIFETIME, CareRequest, Code, EntryInfo, Food, Link, Overview, StoredReading, User, new_code, utcnow
 from .services.validation import CheckedReading
 
 
@@ -41,10 +41,10 @@ class PostgresRepo:
 
     # ---------------- users
     def get_user(self, user_id: UUID) -> Optional[User]:
-        row = self._one("""select u.id, u.role, coalesce(p.full_name, d.full_name, u.email) as name
+        row = self._one("""select u.id, u.role, coalesce(p.full_name, d.full_name, u.email) as name, d.workplace
                            from users u left join patients p on p.user_id = u.id left join physicians d on d.user_id = u.id
                            where u.id = %s""", (user_id,))
-        return User(row["id"], Role(row["role"]), row["name"]) if row else None
+        return User(row["id"], Role(row["role"]), row["name"], row["workplace"]) if row else None
 
     def create_profile(self, user_id: UUID, email: str, role: Role, name: str, language: str,
                        specialty: Optional[str] = None, workplace: Optional[str] = None) -> User:
@@ -55,7 +55,7 @@ class PostgresRepo:
             else:
                 c.execute("insert into physicians (user_id, full_name, specialty, workplace) values (%s,%s,%s,%s)",
                           (user_id, name, specialty, workplace))
-        return User(user_id, role, name)
+        return User(user_id, role, name, workplace)
 
     def add_user(self, role: Role, name: str, user_id: Optional[UUID] = None) -> User:
         """Used by tests and seed scripts. In production, profiles are created at sign-up."""
@@ -68,6 +68,48 @@ class PostgresRepo:
             table = "patients" if role == Role.patient else "physicians"
             c.execute(f"insert into {table} (user_id, full_name) values (%s, %s)", (uid, name))
         return User(uid, role, name)
+
+    # ---------------- search for a physician
+    _LISTING = "select l.*, l.approved_at is not null as approved, d.full_name as name from physician_listings l join physicians d on d.user_id = l.physician_id"
+
+    @staticmethod
+    def _request(r: Optional[dict]) -> Optional[CareRequest]:
+        return CareRequest(r["id"], r["patient_id"], r["physician_id"], r["message"], r["created_at"], r["status"], r["code"]) if r else None
+
+    def listings(self) -> list[Listing]:
+        return [Listing(**r) for r in self._all(self._LISTING)]
+
+    def get_listing(self, physician_id: UUID) -> Optional[Listing]:
+        r = self._one(self._LISTING + " where l.physician_id = %s", (physician_id,))
+        return Listing(**r) if r else None
+
+    def save_listing(self, physician_id: UUID, data: ListingIn) -> Listing:
+        self._exec("""insert into physician_listings (physician_id, specialty, governorate, workplace, about, listed) values (%s,%s,%s,%s,%s,%s)
+                      on conflict (physician_id) do update set specialty = excluded.specialty, governorate = excluded.governorate,
+                        workplace = excluded.workplace, about = excluded.about, listed = excluded.listed, updated_at = now()""",
+                   (physician_id, data.specialty.value, data.governorate.value, data.workplace, data.about, data.listed))
+        return self.get_listing(physician_id)
+
+    def approve_listing(self, physician_id: UUID, approved: bool) -> None:
+        self._exec("update physician_listings set approved_at = case when %s then now() end where physician_id = %s", (approved, physician_id))
+
+    def add_request(self, patient_id: UUID, physician_id: UUID, message: Optional[str]) -> Optional[CareRequest]:
+        return self._request(self._one("""insert into care_requests (patient_id, physician_id, message) values (%s,%s,%s)
+            on conflict (patient_id) where status in ('waiting', 'accepted') do nothing returning *""", (patient_id, physician_id, message)))
+
+    def last_request(self, patient_id: UUID) -> Optional[CareRequest]:
+        return self._request(self._one("select * from care_requests where patient_id = %s order by created_at desc limit 1", (patient_id,)))
+
+    def request_by_code(self, code: str) -> Optional[CareRequest]:
+        return self._request(self._one("select * from care_requests where code = %s", (code,)))
+
+    def waiting_requests(self, physician_id: UUID) -> list[CareRequest]:
+        return [self._request(r) for r in self._all(
+            "select * from care_requests where physician_id = %s and status = 'waiting' order by created_at", (physician_id,))]
+
+    def change_request(self, request_id: UUID, old: str, new: str, code: Optional[str] = None) -> Optional[CareRequest]:
+        return self._request(self._one("""update care_requests set status = %s, code = coalesce(%s, code), updated_at = now()
+                                          where id = %s and status = %s returning *""", (new, code, request_id, old)))
 
     # ---------------- care plans
     @staticmethod
@@ -189,11 +231,12 @@ class PostgresRepo:
     def save_reading(self, patient_id: UUID, entry: ReadingIn, checked: CheckedReading, alerts: list[AlertOut]) -> StoredReading:
         src = entry.source.value
         with self._conn() as c, c.transaction():
-            r = c.execute("""insert into glucose_readings (patient_id, value_mgdl, range_flag, original_unit, context, source,
+            r = c.execute("""insert into glucose_readings (patient_id, value_mgdl, range_flag, original_unit, context, meal_name, source,
                                confirmed, extreme_confirmed, measured_at)
-                             values (%s,%s,%s,%s,%s,%s,true,%s,%s) returning id, created_at""",
+                             values (%s,%s,%s,%s,%s,%s,%s,true,%s,%s) returning id, created_at""",
                           (patient_id, checked.value_mgdl, checked.range_flag.value, checked.original_unit.value,
-                           checked.context.value, src, entry.confirmed_extreme or checked.is_extreme, entry.measured_at)).fetchone()
+                           checked.context.value, checked.meal_name.value if checked.meal_name else None, src,
+                           entry.confirmed_extreme or checked.is_extreme, entry.measured_at)).fetchone()
             rid = r["id"]
             for m in entry.meals:
                 c.execute("""insert into meals (patient_id, reading_id, food_item_id, description, portion, carbs_g, carbs_basis, source, eaten_at)
@@ -216,7 +259,7 @@ class PostgresRepo:
                 c.execute("""insert into alerts (patient_id, reading_id, type, severity, evidence)
                              values (%s,%s,%s,%s,%s)""", (patient_id, rid, a.type, a.severity.value, json.dumps({"message": a.message})))
         out = ReadingOut(id=rid, value_mgdl=checked.value_mgdl, range_flag=checked.range_flag, original_unit=checked.original_unit,
-                         context=checked.context, source=entry.source, measured_at=entry.measured_at, created_at=r["created_at"], alerts=alerts,
+                         context=checked.context, meal_name=checked.meal_name, source=entry.source, measured_at=entry.measured_at, created_at=r["created_at"], alerts=alerts,
                          meals=entry.meals, exercise=entry.exercise, insulin=entry.insulin, notes=entry.notes)
         return StoredReading(out, patient_id, any(a.severity.value == "critical" for a in alerts))
 
@@ -232,8 +275,8 @@ class PostgresRepo:
         for r in rows:
             alerts = [AlertOut(**a) for a in r["alerts"]]
             ro = ReadingOut(id=r["id"], value_mgdl=float(r["value_mgdl"]) if r["value_mgdl"] is not None else None,
-                            range_flag=r["range_flag"], original_unit=r["original_unit"], context=r["context"], source=r["source"],
-                            measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts, **linked[r["id"]])
+                            range_flag=r["range_flag"], original_unit=r["original_unit"], context=r["context"], meal_name=r["meal_name"],
+                            source=r["source"], measured_at=r["measured_at"], created_at=r["created_at"], alerts=alerts, **linked[r["id"]])
             out.append(StoredReading(ro, patient_id, any(a.severity.value == "critical" for a in alerts)))
         return out
 

@@ -9,7 +9,8 @@ import '../reading_form.dart' show number;
 
 /// A new patient, or changes to a care plan: end date, delivery, price, end of care (FR-02 – FR-04).
 class PlanFormScreen extends StatefulWidget {
-  const PlanFormScreen({super.key, this.patient});
+  const PlanFormScreen({super.key, this.patient, this.request});
+  final WaitingRequest? request; // accepted with this plan
   final DoctorPatient? patient; // null = a new patient
   @override
   State<PlanFormScreen> createState() => _PlanFormScreenState();
@@ -58,6 +59,9 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
     if (widget.patient case final p?) {
       await api.changePlan(p.linkId, body);
       if (mounted) closePage(context);
+    } else if (widget.request case final r?) {
+      await api.acceptRequest(r.id, {...body, 'patient_name': r.name});
+      if (mounted) closePage(context, true);
     } else {
       final added = await api.addPatient({...body, 'patient_name': _name.text.trim()});
       if (mounted) closePage(context, added);
@@ -91,11 +95,11 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context), titles = Theme.of(context).textTheme.titleMedium, now = DateTime.now();
     return Scaffold(
-      appBar: AppBar(title: Text(widget.patient?.name ?? s('add_patient'))),
+      appBar: AppBar(title: Text(widget.patient?.name ?? widget.request?.name ?? s('add_patient'))),
       body: Form(
         key: _form,
         child: PageBody(children: [
-          if (widget.patient == null)
+          if (widget.patient == null && widget.request == null)
             TextFormField(
               controller: _name,
               autofocus: true,
@@ -193,7 +197,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
               ),
           ]),
           if (_plan?.amount != null) Text(s('price_note')),
-          ActionButton(label: s('save'), onPressed: _save),
+          ActionButton(label: s(widget.request == null ? 'save' : 'accept'), onPressed: _save),
           if (widget.patient != null)
             OutlinedButton.icon(onPressed: _endCare, icon: const Icon(Icons.person_off_outlined), label: Text(s('end_care'))),
         ]),

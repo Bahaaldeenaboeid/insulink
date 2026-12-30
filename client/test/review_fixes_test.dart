@@ -95,7 +95,7 @@ void main() {
 
   testWidgets('leaving while joining closes nothing else', (t) async {
     await open(t);
-    await tap(t, txt('Join my physician'));
+    await tap(t, txt('I have a code from my physician'));
     await t.enterText(field('Code'), 'ABCD2345');
     await tap(t, txt('Show the plan'));
     await tap(t, find.byType(Checkbox));

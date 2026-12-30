@@ -92,7 +92,7 @@ class _ReportScreenState extends State<ReportScreen> {
     final rows = [
       for (final x in r.rows)
         '<tr><td>${e(_when(x.at))}</td><td><b dir="ltr">${e(x.value)}</b> ${e(_statusText(x))}</td>'
-            '<td>${e(s(x.context))}<br>${e(s('src_${x.source}'))}</td><td>${lines(x.events.map(_event))}</td>'
+            '<td>${e(s(x.check))}<br>${e(s('src_${x.source}'))}</td><td>${lines(x.events.map(_event))}</td>'
             '<td>${lines(x.reasons.map((k) => s('r_$k')))}</td></tr>'
     ].join();
     printHtml('<!doctype html><html lang="${s.lang}" dir="${s.lang == 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${e(s('report'))}</title>'
@@ -145,7 +145,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                           Text(ltr(const {'HI', 'LO'}.contains(x.value) ? x.value : '${x.value} mg/dL'), style: t.titleLarge),
                           StatusBadge(x.status),
-                          Text('${_when(x.at)} · ${s(x.context)} · ${s('src_${x.source}')}'),
+                          Text('${_when(x.at)} · ${s(x.check)} · ${s('src_${x.source}')}'),
                         ]),
                         Text(s('before'), style: t.labelLarge),
                         if (x.events.isEmpty) Text(s('nothing_before')),
