@@ -169,6 +169,14 @@ const texts = <String, List<String>>{
   'high': ['شديدة', 'Hard'],
   'insulin': ['إنسولين', 'Insulin'],
   'insulin_question': ['هل أخذت إنسولين؟', 'Did you take insulin?'],
+  'insulin_meal': ['هل أخذت جرعة الإنسولين لهذه الوجبة؟', 'Did you take the insulin dose for this meal?'],
+  'insulin_extra': ['هل أخذت جرعة إضافية؟ (اختياري)', 'Did you take an extra dose? (optional)'],
+  'insulin_extra_add': ['إضافة جرعة إضافية', 'Add an extra dose'],
+  'insulin_before': ['سجّلت في آخر 4 ساعات: {a}', 'Recorded in the last 4 hours: {a}'],
+  'insulin_none_before': [
+    'لا توجد جرعة مسجّلة في آخر 4 ساعات. إذا أخذت جرعة الوجبة، أضفها هنا مع وقتها.',
+    'No dose was recorded in the last 4 hours. If you took the dose for the meal, add it here with its time.'
+  ],
   'insulin_yes': ['نعم، أخذت', 'Yes, I did'],
   'insulin_no': ['لا، لم آخذ', 'No, I did not'],
   'insulin_answer': ['أجب بنعم أو لا', 'Answer yes or no'],

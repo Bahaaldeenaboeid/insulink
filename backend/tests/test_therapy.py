@@ -175,6 +175,19 @@ def test_no_suggestion_when_the_cases_do_not_show_it(api, client, people, case):
     assert api.check().json() == {"status": "no_change"} and api.pending() == []
 
 
+def test_dose_with_the_check_before_the_meal_and_an_extra_dose_after_it(api, client, people):
+    """The meal's dose is saved with the reading before it. The extra dose, taken because of the high reading, is not part of it."""
+    api.setup()
+    for day in range(3):
+        at = day * 1440 + 30
+        add(client, people, 110, at + 155, context="pre_meal", insulin=[{"kind": "rapid", "units": 6}])
+        add(client, people, 240, at, context="post_meal", meals=[{"description": "Rice", "carbs_g": 60, "eaten_at": now_iso(at + 150)}],
+            insulin=[{"kind": "rapid", "units": 3}])
+    assert api.check().json() == {"status": "ready"}
+    s, = api.pending()
+    assert s["parameter"] == "icr" and [c["units"] for c in s["evidence"]["cases"]] == [6, 6, 6]
+
+
 def test_two_readings_after_one_meal_count_once(api, client, people):
     api.setup()
     for minutes in (0, 20, 40):

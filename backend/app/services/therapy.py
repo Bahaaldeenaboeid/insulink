@@ -95,7 +95,8 @@ def icr_cases(readings: list[ReadingOut], events: list[ReportEvent], start: date
     window = max(timedelta(hours=p.check_to_hours), WINDOWS["meal"])
     for r in readings:
         meals = _between(events, "meal", r.measured_at - window, r.measured_at)
-        doses = [e for e in _between(events, "insulin", r.measured_at - window, r.measured_at) if e.text == "rapid"]
+        doses = [e for e in _between(events, "insulin", r.measured_at - window, r.measured_at)
+                 if e.text == "rapid" and e.at < r.measured_at]  # an extra dose taken at this check did not act yet
         if r.measured_at < start or r.context != Context.post_meal or not meals or not doses or any(m.amount is None for m in meals):
             continue
         first, last = min(m.at for m in meals), max(m.at for m in meals)

@@ -59,6 +59,34 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
     }
   }
 
+  /// The dose for a meal belongs to the check before it. The check after it only asks about an extra dose.
+  bool get _afterMeal => _shownContext == 'post_meal';
+  bool get _beforeMeal => const {'fasting', 'pre_meal'}.contains(_shownContext);
+  bool get _insulinMissing => !_afterMeal && _insulin.isEmpty && !_noInsulin;
+
+  List<Reading>? _today; // to show the dose of the meal; null = not loaded
+  Future<void> _loadToday(AppState app) async {
+    try {
+      final hours = await app.api.timeline(DateTime.now());
+      if (mounted) setState(() => _today = [for (final h in hours) ...h]);
+    } on ApiError {
+      // only a help for the patient
+    }
+  }
+
+  /// What was recorded in the 4 hours before this check, or null if that is not known.
+  String? _mealDose(S s) {
+    final from = _at.subtract(const Duration(hours: 4));
+    if (_today == null || !DateUtils.isSameDay(from, DateTime.now()) || !DateUtils.isSameDay(_at, DateTime.now())) return null;
+    final doses = [
+      for (final r in _today!)
+        for (final i in r.insulin)
+          if (i.kind == 'rapid' && i.units != null)
+            if (i.at ?? r.at case final t when !t.isBefore(from) && t.isBefore(_at)) '${s('n_units', {'a': plain(i.units!)})} · ${fmtTime(context, t)}'
+    ];
+    return doses.isEmpty ? s('insulin_none_before') : s('insulin_before', {'a': doses.join('، ')});
+  }
+
   String get _shownContext => _context ?? suggestContext(_at, hasMeal: _meals.isNotEmpty);
   bool get _dirty =>
       _value.text.isNotEmpty || _meter != null || _note.text.isNotEmpty || _meals.isNotEmpty || _insulin.isNotEmpty || _exercise != null;
@@ -66,6 +94,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_unit == null) _loadToday(AppState.of(context));
     _unit ??= AppState.of(context).unit;
   }
 
@@ -276,6 +305,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
     final i = await showDialog<Insulin>(context: context, builder: (_) => _InsulinDialog(at: _at, old: old));
     if (i == null) return;
     setState(() {
+      _context ??= _shownContext; // the answer is about this check, also if a meal is added later
       _noInsulin = false;
       old == null ? _insulin.add(i) : _insulin[_insulin.indexOf(old)] = i;
     });
@@ -392,9 +422,11 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
         ]),
         FormField<bool>(
           key: const ValueKey('insulin'),
-          validator: (_) => _insulin.isEmpty && !_noInsulin ? s('insulin_answer') : null,
-          builder: (field) => _Section(title: s('insulin_question'), children: [
-            SegmentedButton<bool>(
+          validator: (_) => _insulinMissing ? s('insulin_answer') : null,
+          builder: (field) => _Section(title: s(_afterMeal ? 'insulin_extra' : _beforeMeal ? 'insulin_meal' : 'insulin_question'), children: [
+            if (_afterMeal)
+              if (_mealDose(s) case final dose?) Text(dose),
+            if (!_afterMeal) SegmentedButton<bool>(
               emptySelectionAllowed: true, // nothing is chosen for the patient
               segments: [
                 ButtonSegment(value: true, label: Text(s('insulin_yes'))),
@@ -407,13 +439,14 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
                   _editInsulin();
                 } else {
                   setState(() {
+                    _context ??= _shownContext;
                     _insulin.clear();
                     _noInsulin = true;
                   });
                 }
               },
             ),
-            if (field.hasError && _insulin.isEmpty && !_noInsulin)
+            if (field.hasError && _insulinMissing)
               Text(field.errorText!, style: TextStyle(color: colors.error)),
             for (final i in _insulin)
               item(
@@ -423,7 +456,9 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
                   () => _editInsulin(i),
                   () => _insulin.remove(i),
                   complete: i.kind != null && i.units != null),
-            if (_insulin.isNotEmpty)
+            if (_afterMeal && _insulin.isEmpty)
+              FilledButton.tonalIcon(onPressed: _editInsulin, icon: const Icon(Icons.vaccines_outlined), label: Text(s('insulin_extra_add')))
+            else if (_insulin.isNotEmpty)
               TextButton.icon(onPressed: _editInsulin, icon: const Icon(Icons.add), label: Text(s('insulin_more'))),
           ]),
         ),

@@ -128,7 +128,7 @@ void main() {
     await t.enterText(field('Type of exercise'), 'Walking');
     await t.enterText(field('Duration (minutes)'), '30');
     await press(t, 'Add');
-    await press(t, 'Yes, I did');
+    await press(t, 'Add an extra dose');
     await press(t, 'Rapid-acting');
     await t.enterText(field('Units'), '4.5');
     await press(t, 'Add');

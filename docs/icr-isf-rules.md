@@ -9,7 +9,7 @@ the patient's own physician approves it, edits it, or rejects it.
 ## The method: please correct anything you do not agree with
 
 **ICR.** One case = a meal with known carbohydrates, rapid insulin that matches the current ICR (within the margin), and a
-reading marked "after a meal" inside the checking time.
+reading marked "after a meal" inside the checking time. An extra dose taken at that reading is not counted, because it had no time to act.
 - Reading above the patient's limit = the insulin did too little. Reading below the low limit = too much.
 
 **ISF.** One case = a reading above the high limit, one rapid dose at most 30 minutes later, no food from 4 hours before the dose

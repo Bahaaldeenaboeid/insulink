@@ -140,6 +140,54 @@ void main() {
     expect(server.posted[save]!.single['insulin'], isEmpty);
   });
 
+  testWidgets('the dose goes with the check before the meal; after it only an extra dose is asked', (t) async {
+    await open(t);
+    await t.enterText(find.byKey(const ValueKey('glucose')), '120');
+    for (final before in ['fasting', 'pre_meal']) {
+      await tap(t, find.text(ar(before)));
+      expect(find.text(ar('insulin_meal')), findsOneWidget);
+      await tap(t, find.text(ar('save')));
+      expect(find.text(ar('insulin_answer')), findsOneWidget);
+    }
+    await tap(t, find.text(ar('post_meal')));
+    expect(find.text(ar('insulin_answer')), findsNothing);
+    expect(find.text(ar('insulin_extra')), findsOneWidget);
+    await tap(t, find.text(ar('save'))); // an extra dose is optional
+    expect(server.posted[save]!.single['insulin'], isEmpty);
+  });
+
+  testWidgets('adding the meal after the dose does not turn the check into one after the meal', (t) async {
+    await open(t);
+    await t.enterText(find.byKey(const ValueKey('glucose')), '120');
+    await tap(t, find.text(ar('insulin_yes')));
+    await tap(t, find.text(ar('rapid')));
+    await t.enterText(field('units'), '4');
+    await tap(t, find.text(ar('add')));
+    await tap(t, find.text(ar('meal')));
+    await tap(t, find.text('مقلوبة'));
+    await tap(t, find.text(ar('add')));
+    await tap(t, find.text(ar('save')));
+    final e = server.posted[save]!.single;
+    expect(e['context'], isNot('post_meal'));
+    expect((e['insulin'] as List).single, containsPair('units', 4.0));
+  });
+
+  testWidgets('after the meal the earlier dose is shown, and an extra one can be added', (t) async {
+    final now = DateTime.now(), earlier = now.subtract(const Duration(minutes: 1));
+    final dose = ar('n_units').replaceAll('{a}', '6');
+    server.today = [reading(extra: {'insulin': [{'kind': 'rapid', 'units': 6.0, 'taken_at': earlier.toUtc().toIso8601String()}]})];
+    await open(t);
+    await t.enterText(find.byKey(const ValueKey('glucose')), '220');
+    await tap(t, find.text(ar('post_meal')));
+    if (now.hour >= 4) expect(find.textContaining(dose), findsOneWidget); // the day before is not loaded
+    await tap(t, find.text(ar('insulin_extra_add')));
+    await tap(t, find.text(ar('rapid')));
+    await t.enterText(field('units'), '2');
+    await tap(t, find.text(ar('add')));
+    await tap(t, find.text(ar('save')));
+    expect((server.posted[save]!.single['insulin'] as List).single, {'kind': 'rapid', 'units': 2.0, 'source': 'text'});
+  });
+
   testWidgets('Save is always in view, and shows what is missing', (t) async {
     await open(t);
     expect(find.text(ar('save')).hitTestable(), findsOneWidget);

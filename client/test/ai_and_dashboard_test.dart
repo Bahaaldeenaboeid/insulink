@@ -52,7 +52,7 @@ void main() {
       };
 
   group('voice (FR-09)', () {
-    testWidgets('speak, done, answer about insulin, confirm; nothing is saved before (NFR-12, BR-03)', (t) async {
+    testWidgets('three taps: speak, done, confirm; nothing is saved before (NFR-12, BR-03)', (t) async {
       server.onVoice = () => FakeServer.json(voice(draft: {
             'meals': [{'description': 'Maqluba', 'portion': '1 plate', 'carbs_g': 75.0, 'food_item_id': 'f1', 'eaten_at': null}],
           }));
@@ -66,7 +66,6 @@ void main() {
       expect(txt('You did not say when, so the time now is used.'), findsOneWidget);
       expect(server.posted[save], isNull);
       expect(server.recordersClosed, 1);
-      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['confirmed'], e['context']), (180, 'voice', true, 'post_meal'));
@@ -158,7 +157,6 @@ void main() {
       await press(t, 'Done');
       await press(t, 'Meter photo');
       await press(t, 'Take a photo');
-      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['context']), (142, 'photo', 'post_meal'));
