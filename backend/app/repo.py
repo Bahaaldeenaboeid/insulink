@@ -156,7 +156,13 @@ class Repo(Protocol):
     def cancel_suggestions(self, patient_id: UUID) -> None: ...
     def list_foods(self) -> list[Food]: ...
     def audit(self, actor_id: Optional[UUID], action: str, entity: str, entity_id: Optional[str], details: dict) -> None: ...
-    def notify(self, user_id: UUID, type_: str, payload: dict) -> None: ...
+    def notify(self, user_id: UUID, type_: str, payload: dict, id_: Optional[UUID] = None, at: Optional[datetime] = None) -> None:
+        """Does nothing if a notification with this id exists already."""
+        ...
+    def list_notifications(self, user_id: UUID, limit: int) -> list[dict]:
+        """Newest first: id, type, payload, created_at, read_at."""
+        ...
+    def read_notifications(self, user_id: UUID, ids: list[UUID]) -> None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -390,5 +396,16 @@ class MemoryRepo:
     def audit(self, actor_id, action, entity, entity_id, details) -> None:
         self.audit_log.append({"actor_id": actor_id, "action": action, "entity": entity, "entity_id": entity_id, "details": details, "at": utcnow()})
 
-    def notify(self, user_id: UUID, type_: str, payload: dict) -> None:
-        self.notifications.append({"user_id": user_id, "type": type_, "payload": payload, "created_at": utcnow()})
+    def notify(self, user_id: UUID, type_: str, payload: dict, id_: Optional[UUID] = None, at: Optional[datetime] = None) -> None:
+        if id_ is None or all(n["id"] != id_ for n in self.notifications):
+            self.notifications.append({"id": id_ or uuid4(), "user_id": user_id, "type": type_, "payload": payload,
+                                       "created_at": at or utcnow(), "read_at": None})
+
+    def list_notifications(self, user_id: UUID, limit: int) -> list[dict]:
+        mine = [n for n in reversed(self.notifications) if n["user_id"] == user_id]
+        return sorted(mine, key=lambda n: n["created_at"], reverse=True)[:limit]
+
+    def read_notifications(self, user_id: UUID, ids: list[UUID]) -> None:
+        for n in self.notifications:
+            if n["user_id"] == user_id and n["id"] in ids and n["read_at"] is None:
+                n["read_at"] = utcnow()

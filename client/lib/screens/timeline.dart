@@ -27,7 +27,7 @@ enum EntryFilter {
       };
 }
 
-/// One day divided into 24 hours, every reading at its hour (FR-11).
+/// One day: a strip with its 24 hours, and below it every reading in the part of the day it belongs to (FR-11).
 class TimelineScreen extends StatefulWidget {
   const TimelineScreen({super.key});
   @override
@@ -102,12 +102,11 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 tooltip: s('next_day'),
                 onPressed: _isToday ? null : () => _show(DateUtils.addDaysToDate(_day, 1))),
           ]),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(spacing: 8, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, runSpacing: 4, children: [
               for (final f in EntryFilter.values)
-                FilterChip(
+                ChoiceChip(
                   avatar: Icon(f.icon, size: 18),
                   showCheckmark: false,
                   label: Text(s(f.key)),
@@ -135,27 +134,76 @@ class _TimelineScreenState extends State<TimelineScreen> {
     if (_error != null) return Failed(code: _error!, onRetry: _load);
     final hours = _hours;
     if (hours == null) return const Center(child: CircularProgressIndicator());
-    final empty = !hours.any((h) => h.any(_filter.matches));
-    return ListView(padding: const EdgeInsets.all(12), children: [
-      if (empty)
-        Padding(padding: const EdgeInsets.all(12), child: Text(s('nothing'), textAlign: TextAlign.center)),
-      for (final (hour, entries) in hours.indexed)
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-            width: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text('${hour.toString().padLeft(2, '0')}:00', textDirection: TextDirection.ltr),
-            ),
+    final shown = [for (final h in hours) [...h.where(_filter.matches)]];
+    final titles = Theme.of(context).textTheme.titleMedium;
+    return PageBody(children: [
+      if (shown.every((h) => h.isEmpty))
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 48),
+          child: Column(spacing: 12, children: [
+            Icon(Icons.event_note, size: 48, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            Text(s('nothing'), textAlign: TextAlign.center, style: titles),
+          ]),
+        )
+      else
+        _DayStrip(shown),
+      for (final (key, icon, from, to) in const [
+        ('part_night', Icons.bedtime_outlined, 0, 5),
+        ('part_morning', Icons.wb_twilight, 5, 12),
+        ('part_afternoon', Icons.wb_sunny_outlined, 12, 17),
+        ('part_evening', Icons.nights_stay_outlined, 17, 24),
+      ])
+        if (shown.sublist(from, to).expand((h) => h).toList() case final entries when entries.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(spacing: 8, children: [Icon(icon), Text(s(key), style: titles)]),
           ),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Divider(height: 24),
-              for (final r in entries.where(_filter.matches)) _Entry(r, _filter),
-            ]),
-          ),
-        ]),
+          for (final r in entries) _Entry(r, _filter),
+        ],
     ]);
+  }
+}
+
+/// The 24 hours of the day, midnight on the left as in the charts. A filled hour has an entry, "!" marks an abnormal reading.
+class _DayStrip extends StatelessWidget {
+  const _DayStrip(this.hours);
+  final List<List<Reading>> hours;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ExcludeSemantics(
+      // the cards below say the same in words
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(spacing: 4, children: [
+          Row(spacing: 2, children: [
+            for (final h in hours)
+              Expanded(
+                child: Container(
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4),
+                    color: h.any((r) => r.status != null)
+                        ? colors.error
+                        : h.isNotEmpty
+                            ? colors.primary
+                            : colors.surfaceContainerHighest,
+                  ),
+                  child: h.any((r) => r.status != null)
+                      ? FittedBox(child: Text('!', style: TextStyle(color: colors.onError, fontWeight: FontWeight.bold)))
+                      : null,
+                ),
+              ),
+          ]),
+          Row(children: [
+            for (final h in ['00:00', '06:00', '12:00', '18:00'])
+              Expanded(child: Text(h, style: Theme.of(context).textTheme.bodySmall)),
+          ]),
+        ]),
+      ),
+    );
   }
 }
 
@@ -166,34 +214,53 @@ class _Entry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = S.of(context);
+    final s = S.of(context), theme = Theme.of(context), colors = theme.colorScheme;
     bool show(EntryFilter f) => filter == EntryFilter.all || filter == f;
-    Widget line(EntryFilter type, DateTime? at, List<String?> parts) => Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(type.icon, size: 18),
-            const SizedBox(width: 8),
-            Expanded(child: Text([if (at != null) fmtTime(context, at), ...parts.nonNulls].join(' · '))),
+
+    /// What it was in large letters, the details below. Its own time only if it differs from the reading's.
+    Widget line(EntryFilter type, String title, [DateTime? at, List<String?> parts = const []]) {
+      final details = [...parts.nonNulls, if (at != null && fmtTime(context, at) != fmtTime(context, r.at)) s('at_time', {'a': fmtTime(context, at)})];
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
+        CircleAvatar(
+            radius: 18,
+            backgroundColor: colors.secondaryContainer,
+            foregroundColor: colors.onSecondaryContainer,
+            child: Icon(type.icon, size: 20)),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: theme.textTheme.bodyLarge),
+            if (details.isNotEmpty)
+              Text(details.join(' · '), style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
           ]),
-        );
+        ),
+      ]);
+    }
+
+    final details = [
+      if (show(EntryFilter.meals))
+        for (final m in r.meals)
+          line(EntryFilter.meals, m.description, m.at, [m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})]),
+      if (show(EntryFilter.exercise))
+        if (r.exercise case final x?)
+          line(EntryFilter.exercise, x.type, x.at, [s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)]),
+      if (show(EntryFilter.insulin))
+        for (final i in r.insulin) line(EntryFilter.insulin, s('n_units', {'a': plain(i.units!)}), i.at, [s(i.kind!)]),
+      if (show(EntryFilter.notes) && r.note != null) line(EntryFilter.notes, r.note!),
+    ];
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          GlucoseValue(r),
-          Text('${fmtTime(context, r.at)} · ${s(r.context)} · ${s('src_${r.source}')}'),
-          if (show(EntryFilter.meals))
-            for (final m in r.meals)
-              line(EntryFilter.meals, m.at,
-                  [m.description, m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})]),
-          if (show(EntryFilter.exercise))
-            if (r.exercise case final x?)
-              line(EntryFilter.exercise, x.at,
-                  [x.type, s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)]),
-          if (show(EntryFilter.insulin))
-            for (final i in r.insulin)
-              line(EntryFilter.insulin, i.at, [s(i.kind!), s('n_units', {'a': plain(i.units!)})]),
-          if (show(EntryFilter.notes) && r.note != null) line(EntryFilter.notes, null, [r.note]),
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
+          Row(spacing: 8, children: [
+            Text(fmtTime(context, r.at), style: theme.textTheme.titleMedium),
+            Expanded(child: Text(s(r.context), style: theme.textTheme.bodyLarge)),
+            if (r.source != 'text')
+              Icon(r.source == 'voice' ? Icons.mic : Icons.photo_camera,
+                  size: 20, color: colors.onSurfaceVariant, semanticLabel: s('src_${r.source}')),
+          ]),
+          GlucoseValue(r, large: true),
+          if (details.isNotEmpty) ...[const Divider(height: 1), ...details],
         ]),
       ),
     );

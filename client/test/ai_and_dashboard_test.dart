@@ -52,7 +52,7 @@ void main() {
       };
 
   group('voice (FR-09)', () {
-    testWidgets('three taps: speak, done, confirm; nothing is saved before (NFR-12, BR-03)', (t) async {
+    testWidgets('speak, done, answer about insulin, confirm; nothing is saved before (NFR-12, BR-03)', (t) async {
       server.onVoice = () => FakeServer.json(voice(draft: {
             'meals': [{'description': 'Maqluba', 'portion': '1 plate', 'carbs_g': 75.0, 'food_item_id': 'f1', 'eaten_at': null}],
           }));
@@ -66,6 +66,7 @@ void main() {
       expect(txt('You did not say when, so the time now is used.'), findsOneWidget);
       expect(server.posted[save], isNull);
       expect(server.recordersClosed, 1);
+      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['confirmed'], e['context']), (180, 'voice', true, 'post_meal'));
@@ -99,6 +100,7 @@ void main() {
       await press(t, 'Type instead');
       expect(find.widgetWithText(TextFormField, tr('sugar 150')), findsOneWidget); // in the notes
       await t.enterText(find.byKey(const ValueKey('glucose')), '150');
+      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       expect(server.posted[save]!.single['source'], 'text');
       expect(server.posted[save]!.single['notes'], {'text': 'sugar 150', 'is_medical': false, 'source': 'voice'});
@@ -141,6 +143,7 @@ void main() {
       await press(t, 'Speak');
       await press(t, 'Done');
       expect(txt('You said 180, but the value already in the form was kept.'), findsOneWidget);
+      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['measured_at'], e['confirmed']), (142, 'photo', '2026-12-20T06:30:00.000Z', true));
@@ -155,6 +158,7 @@ void main() {
       await press(t, 'Done');
       await press(t, 'Meter photo');
       await press(t, 'Take a photo');
+      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['context']), (142, 'photo', 'post_meal'));
@@ -169,6 +173,7 @@ void main() {
       expect(has('could not be read'), findsOneWidget);
       server.onPhoto = () => FakeServer.json(photo(value: null, flag: 'HI'));
       await press(t, 'Take a photo');
+      await press(t, 'No, I did not');
       await press(t, 'Confirm and save');
       expect(server.posted[save]!.single['meter_flag'], 'HI');
     });

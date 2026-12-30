@@ -386,8 +386,17 @@ class PostgresRepo:
         self._exec("insert into audit_log (actor_id, action, entity, entity_id, details) values (%s,%s,%s,%s,%s)",
                    (actor_id, action, entity, entity_id, json.dumps(details, default=str)))
 
-    def notify(self, user_id: UUID, type_: str, payload: dict) -> None:
-        self._exec("insert into notifications (user_id, type, payload) values (%s,%s,%s)", (user_id, type_, json.dumps(payload, default=str)))
+    def notify(self, user_id: UUID, type_: str, payload: dict, id_: Optional[UUID] = None, at: Optional[datetime] = None) -> None:
+        self._exec("""insert into notifications (id, user_id, type, payload, created_at)
+                      values (coalesce(%s, gen_random_uuid()),%s,%s,%s,coalesce(%s, now())) on conflict (id) do nothing""",
+                   (id_, user_id, type_, json.dumps(payload, default=str), at))
+
+    def list_notifications(self, user_id: UUID, limit: int) -> list[dict]:
+        return self._all("""select id, type, payload, created_at, read_at from notifications
+                            where user_id=%s order by created_at desc, id limit %s""", (user_id, limit))
+
+    def read_notifications(self, user_id: UUID, ids: list[UUID]) -> None:
+        self._exec("update notifications set read_at=now() where user_id=%s and id = any(%s) and read_at is null", (user_id, ids))
 
     # helpers for tests
     @property

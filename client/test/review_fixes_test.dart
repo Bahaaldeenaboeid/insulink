@@ -35,6 +35,7 @@ void main() {
   }
 
   Future<void> tap(WidgetTester t, Finder f) async {
+    await settle(t); // let a focused field finish scrolling into view
     await t.ensureVisible(f);
     await settle(t);
     await t.tap(f);
@@ -71,6 +72,7 @@ void main() {
     await open(t);
     await tap(t, txt('New reading'));
     await t.enterText(field('Glucose'), '180');
+    await tap(t, txt('No, I did not'));
     await tap(t, txt('Meal'));
     await t.enterText(field('What did you eat?'), 'Rice');
     await tap(t, txt('Add'));

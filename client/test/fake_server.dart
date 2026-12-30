@@ -105,8 +105,10 @@ class FakeServer {
   Map<String, dynamic>? report;
   List<Map<String, dynamic>> advice = [], newDrafts = [], myAdvice = [];
   String draftStatus = 'ready';
+  List<Map<String, dynamic>> notifications = []; // newest first
   List<Map<String, dynamic>> therapy = [], suggestions = []; // newest first
   String checkStatus = 'no_change';
+  List<Map<String, dynamic>> foods = [];
   final uploads = <String, String>{}; // path -> body of the upload
   List<Map<String, dynamic>> today = [];
   final posted = <String, List<Map<String, dynamic>>>{};
@@ -163,6 +165,7 @@ class FakeServer {
       reject401Once = false;
       return error(401, 'invalid_token');
     }
+    if (path == '/api/v1/foods') return json(foods);
     if (path.startsWith('/api/v1/patients/') && (path.endsWith('/therapy') || path.contains('/suggestions/'))) {
       void add(Object? icr, Object? isf) => therapy.insert(0, {
             'version': therapy.length + 1, 'icr': icr, 'isf': isf, 'physician_name': 'Dr. A', 'approved_at': DateTime.now().toUtc().toIso8601String()
@@ -216,6 +219,13 @@ class FakeServer {
       return http.Response('', 204); // mark reviewed
     }
     switch (path.replaceFirst('/api/v1', '')) {
+      case '/notifications':
+        return http.Response.bytes(utf8.encode(jsonEncode(notifications)), 200);
+      case '/notifications/read':
+        for (final n in notifications) {
+          if ((body['ids'] as List).contains(n['id'])) n['read'] = true;
+        }
+        return http.Response('', 204);
       case '/ai/voice':
         return onVoice!();
       case '/ai/meter-photo':

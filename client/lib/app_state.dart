@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/widgets.dart';
 
 import 'alarms.dart';
 import 'api.dart';
 import 'config.dart';
 import 'devices.dart';
+import 'models.dart';
 import 'strings.dart';
 
 enum Stage { loading, offline, signedOut, needsProfile, wrongSide, physician, ready }
@@ -14,6 +16,8 @@ class AppState extends ChangeNotifier {
   AppState(this.api, {this.devices = const Devices(), this.web = kIsWeb}) {
     api.onSignedOut = () {
       name = '';
+      notifications = null;
+      _session++;
       _go(Stage.signedOut);
     };
   }
@@ -30,10 +34,20 @@ class AppState extends ChangeNotifier {
   List<CheckAlarm> alarms = [];
   AlarmStatus alarmStatus = AlarmStatus.ready;
   bool _settingAlarms = false, _alarmsChanged = false;
+
+  /// The Palestinian food table, loaded once.
+  List<Food>? _foods;
+  Future<List<Food>> foods() async => _foods ??= await api.foods();
+
+  /// Newest first; null = not loaded yet.
+  List<AppNotification>? notifications;
+  int get unread => notifications?.where((n) => !n.read).length ?? 0;
+  int _session = 0;
   Stage stage = Stage.loading;
   String name = '';
   String _language = 'ar'; // the physician's choice
   String unit = 'mg/dL';
+  ThemeMode themeMode = ThemeMode.system;
 
   /// Physicians choose the language. Patients use Arabic only, also in the message that sends them to the app.
   bool get canSwitchLanguage => web && stage != Stage.wrongSide;
@@ -47,6 +61,7 @@ class AppState extends ChangeNotifier {
   Future<void> start() async {
     if (await api.store.read('language') case final l?) _language = l;
     unit = await api.store.read('unit') ?? unit;
+    themeMode = ThemeMode.values.asNameMap()[await api.store.read('theme')] ?? themeMode;
     alarms = CheckAlarm.decode(await api.store.read('alarms'));
     if (alarms.isNotEmpty) syncAlarms(); // the time zone or a permission may have changed
     await api.restore();
@@ -66,6 +81,21 @@ class AppState extends ChangeNotifier {
     } on ApiError catch (e) {
       if (e.code != 'signed_out') _go(Stage.offline);
     }
+  }
+
+  Future<void> loadNotifications() async {
+    final session = _session;
+    final list = await api.notifications();
+    if (session != _session) return; // signed out meanwhile: another user must not see them
+    String key(List<AppNotification>? l) => '${l?.map((n) => '${n.id}${n.read}').toList()}';
+    final changed = key(list) != key(notifications);
+    notifications = list;
+    if (changed) notifyListeners();
+  }
+
+  Future<void> readNotifications(List<AppNotification> list) async {
+    await api.readNotifications([for (final n in list) n.id]);
+    await loadNotifications();
   }
 
   Future<void> setAiConsent(bool agree) async {
@@ -125,6 +155,12 @@ class AppState extends ChangeNotifier {
     _language = _language == 'ar' ? 'en' : 'ar';
     api.store.write('language', _language);
     notifyListeners(); // both languages are in the app: nothing is loaded again
+  }
+
+  void setDark(bool dark) {
+    themeMode = dark ? ThemeMode.dark : ThemeMode.light;
+    api.store.write('theme', themeMode.name);
+    notifyListeners();
   }
 
   void rememberUnit(String u) {

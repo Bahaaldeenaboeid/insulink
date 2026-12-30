@@ -59,6 +59,8 @@ def my_patients(user: User = Depends(physician_user), repo: Repo = Depends(get_r
             repo.update_link(link)
             repo.cancel_suggestions(link.patient_id)
             repo.audit(None, "care_plan.expire", "care_links", str(link.id), {})
+            if link.patient_id:
+                repo.notify(link.patient_id, "care_plan_ended", {"link_id": str(link.id)})
         links.append(link)
     active = [l.patient_id for l in links if l.patient_id and l.is_active(today)]
     info = repo.overview(active, now - HISTORY)
@@ -107,7 +109,9 @@ def change_care_plan(link_id: UUID, patch: CarePlanPatch, user: User = Depends(p
     if link.patient_id:
         if link.status == "ended":
             repo.cancel_suggestions(link.patient_id)
-        repo.notify(link.patient_id, "care_plan_changed", {"link_id": str(link.id), "changes": list(changes)})
+            repo.notify(link.patient_id, "care_plan_ended", {"link_id": str(link.id)})
+        elif changes:
+            repo.notify(link.patient_id, "care_plan_changed", {"link_id": str(link.id), "changes": list(changes)})
     return plan_out(link)
 
 

@@ -6,6 +6,33 @@ import 'app_state.dart';
 import 'models.dart';
 import 'strings.dart';
 
+/// Larger text and clearer cards than the Material defaults: many patients read this without their glasses.
+ThemeData appTheme(Brightness b) {
+  final light = b == Brightness.light;
+  final colors = ColorScheme.fromSeed(seedColor: const Color(0xFF00796B), brightness: b);
+  return ThemeData(
+    colorScheme: colors,
+    fontFamilyFallback: const ['NotoNaskhArabic'],
+    scaffoldBackgroundColor: light ? colors.surfaceContainerLow : colors.surface,
+    appBarTheme: AppBarTheme(backgroundColor: light ? colors.surfaceContainerLow : colors.surface),
+    textTheme: const TextTheme(
+      bodySmall: TextStyle(fontSize: 14),
+      bodyMedium: TextStyle(fontSize: 16),
+      bodyLarge: TextStyle(fontSize: 17),
+      labelLarge: TextStyle(fontSize: 16),
+      titleMedium: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+    ),
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: light ? colors.surfaceContainerLowest : colors.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: light ? colors.outlineVariant : colors.outline)),
+    ),
+    inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 52))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 52))),
+  );
+}
+
 /// Dates use the digits 0–9 in both languages, like the glucose values and most meters.
 String fmtTime(BuildContext c, DateTime t) => (DateFormat.Hm(S.of(c).lang)..useNativeDigits = false).format(t);
 String fmtDay(BuildContext c, DateTime t) => (DateFormat.yMMMEd(S.of(c).lang)..useNativeDigits = false).format(t);
@@ -111,6 +138,20 @@ class _ActionButtonState extends State<ActionButton> {
             : Text(widget.label),
       ),
     ]);
+  }
+}
+
+/// Light or dark. Until it is pressed, the app follows the phone or browser.
+class ThemeButton extends StatelessWidget {
+  const ThemeButton({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+      tooltip: S.of(context)(dark ? 'theme_light' : 'theme_dark'),
+      onPressed: () => AppState.of(context).setDark(!dark),
+    );
   }
 }
 

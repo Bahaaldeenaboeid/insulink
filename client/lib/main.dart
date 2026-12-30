@@ -43,8 +43,9 @@ class _App extends StatelessWidget {
       locale: app.locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      theme: appTheme(Brightness.light),
+      darkTheme: appTheme(Brightness.dark),
+      themeMode: app.themeMode,
       builder: (context, child) => Column(children: [
         Expanded(child: child!),
         ValueListenableBuilder(
@@ -63,12 +64,4 @@ class _App extends StatelessWidget {
       },
     );
   }
-
-  static ThemeData _theme(Brightness b) => ThemeData(
-        fontFamilyFallback: const ['NotoNaskhArabic'],
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00796B), brightness: b),
-        inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
-        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 52))),
-        outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 52))),
-      );
 }

@@ -87,6 +87,7 @@ class _PatientScreenState extends State<PatientScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.patient.name), actions: [
         IconButton(icon: const Icon(Icons.refresh), tooltip: s('refresh'), onPressed: _load),
+        const ThemeButton(),
         const LanguageButton(),
       ]),
       body: _error != null

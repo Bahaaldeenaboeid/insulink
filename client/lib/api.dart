@@ -243,11 +243,20 @@ class Api {
   /// Lifestyle advice the physician approved.
   Future<List<MyAdvice>> myAdvice() async => [for (final j in await _list('/me/advice')) MyAdvice.fromJson(j)];
 
+  /// The Palestinian food table (FR-07).
+  Future<List<Food>> foods() async => [for (final j in await _list('/foods')) Food.fromJson(j)];
+
   /// Approved ICR and ISF, newest first (FR-21).
   Future<List<Therapy>> myTherapy() async {
     final j = await _call('GET', '/me/therapy-settings');
     return [for (final t in [?j['current'], ...j['history']]) Therapy.fromJson(t)];
   }
+
+  // ---------------- notifications (FR-22), for both sides
+  Future<List<AppNotification>> notifications() async =>
+      [for (final j in await _list('/notifications')) AppNotification.fromJson(j)];
+
+  Future<void> readNotifications(List<String> ids) => _call('POST', '/notifications/read', {'ids': ids});
 
   // ---------------- physician dashboard
   Future<List<DoctorPatient>> patients() async => [for (final j in await _list('/physician/patients')) DoctorPatient.fromJson(j)];

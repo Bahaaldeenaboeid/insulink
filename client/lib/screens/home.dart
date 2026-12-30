@@ -8,6 +8,7 @@ import '../widgets.dart';
 import 'ai_entry.dart';
 import 'alarms.dart';
 import 'join.dart';
+import 'notifications.dart';
 import 'reading_form.dart';
 import 'timeline.dart';
 
@@ -96,6 +97,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final data = _data;
     return Scaffold(
       appBar: AppBar(title: Text(s('hello', {'a': app.name})), actions: [
+        NotificationBell(onClosed: _load),
+        const ThemeButton(),
         IconButton(icon: const Icon(Icons.logout), tooltip: s('sign_out'), onPressed: app.signOut),
       ]),
       body: _error != null
@@ -135,6 +138,43 @@ class _HomeScreenState extends State<HomeScreen> {
                           label: Text(s('photo'))),
                     ),
                   ]),
+                  OutlinedButton.icon(
+                    onPressed: () => _open(const TimelineScreen()),
+                    icon: const Icon(Icons.view_timeline_outlined),
+                    label: Text(s('timeline')),
+                  ),
+                  if (app.devices.alarms != null)
+                    Card(
+                      child: ListTile(
+                        leading: Icon(app.alarmProblem == null ? Icons.alarm : Icons.notifications_off),
+                        title: Text(s('alarms')),
+                        subtitle: Text(switch (app.alarmProblem) {
+                          final p? => s(p),
+                          _ when app.alarms.any((a) => a.on) =>
+                            [for (final a in app.alarms.where((a) => a.on)) alarmTime(context, a)].join(' · '),
+                          _ => s('alarms_none'),
+                        }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(const AlarmsScreen()),
+                      ),
+                    ),
+                  if (data.advice.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                          Text(s('my_advice'), style: titles),
+                          for (final a in data.advice)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(adviceIcon(a.category)),
+                              title: Text(a.message),
+                              subtitle: Text('${a.physician} · ${fmtDay(context, a.at)}'),
+                            ),
+                          Text(s('my_advice_note'), style: Theme.of(context).textTheme.bodySmall),
+                        ]),
+                      ),
+                    ),
                   if (data.therapy.isNotEmpty)
                     Card(
                       child: Padding(
@@ -155,43 +195,6 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             ),
                         ]),
-                      ),
-                    ),
-                  if (data.advice.isNotEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                          Text(s('my_advice'), style: titles),
-                          for (final a in data.advice)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(adviceIcon(a.category)),
-                              title: Text(a.message),
-                              subtitle: Text('${a.physician} · ${fmtDay(context, a.at)}'),
-                            ),
-                          Text(s('my_advice_note'), style: Theme.of(context).textTheme.bodySmall),
-                        ]),
-                      ),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: () => _open(const TimelineScreen()),
-                    icon: const Icon(Icons.view_timeline_outlined),
-                    label: Text(s('timeline')),
-                  ),
-                  if (app.devices.alarms != null)
-                    Card(
-                      child: ListTile(
-                        leading: Icon(app.alarmProblem == null ? Icons.alarm : Icons.notifications_off),
-                        title: Text(s('alarms')),
-                        subtitle: Text(switch (app.alarmProblem) {
-                          final p? => s(p),
-                          _ when app.alarms.any((a) => a.on) =>
-                            [for (final a in app.alarms.where((a) => a.on)) alarmTime(context, a)].join(' · '),
-                          _ => s('alarms_none'),
-                        }),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _open(const AlarmsScreen()),
                       ),
                     ),
                   Card(

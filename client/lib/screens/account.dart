@@ -44,7 +44,7 @@ class _SignInScreenState extends State<SignInScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Scaffold(
-      appBar: AppBar(actions: const [LanguageButton()]),
+      appBar: AppBar(actions: const [ThemeButton(), LanguageButton()]),
       body: Form(
         key: _form,
         child: PageBody(children: [
@@ -111,7 +111,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(s('your_profile')), actions: const [LanguageButton()]),
+      appBar: AppBar(title: Text(s('your_profile')), actions: const [ThemeButton(), LanguageButton()]),
       body: Form(
         key: _form,
         child: PageBody(children: [

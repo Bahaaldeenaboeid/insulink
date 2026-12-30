@@ -38,6 +38,36 @@ String isoDay(DateTime d) =>
 DateTime? _time(dynamic v) => v == null ? null : DateTime.parse(v as String).toLocal();
 double? _num(dynamic v) => (v as num?)?.toDouble();
 
+/// The same word however it is typed: without vowel marks, hamza or the Arabic article. Same as the backend.
+String simpleWords(String text) => RegExp(r'[\p{L}\p{N}]+', unicode: true)
+    .allMatches(text
+        .toLowerCase()
+        .replaceAll(RegExp('[\u064B-\u0652\u0640]'), '')
+        .replaceAll(RegExp('[أإآ]'), 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي'))
+    .map((m) => m[0]!)
+    .map((w) => w.startsWith('ال') && w.length > 4 ? w.substring(2) : w)
+    .join(' ');
+
+/// One standard portion from the Palestinian food table (FR-07).
+class Food {
+  Food({required this.id, required this.nameAr, required this.nameEn, required this.portion, required this.carbs});
+  final String id, nameAr, nameEn, portion;
+  final double carbs;
+  factory Food.fromJson(Map<String, dynamic> j) =>
+      Food(id: j['id'], nameAr: j['name_ar'], nameEn: j['name_en'], portion: j['portion'], carbs: _num(j['carbs_g'])!);
+}
+
+/// Names that begin with the words come first.
+List<Food> searchFoods(List<Food> foods, String text) {
+  final q = simpleWords(text), words = q.split(' ');
+  final ar = {for (final f in foods) f: simpleWords(f.nameAr)}, en = {for (final f in foods) f: simpleWords(f.nameEn)};
+  final found = [for (final f in foods) if (words.every((w) => ar[f]!.contains(w) || en[f]!.contains(w))) f];
+  bool first(Food f) => ar[f]!.startsWith(q) || en[f]!.startsWith(q);
+  return [...found.where(first), ...found.where((f) => !first(f))];
+}
+
 class Meal {
   Meal({required this.description, this.portion, this.carbs, this.foodId, this.at, this.source = 'text'});
   final String description;
@@ -380,4 +410,19 @@ class Suggestion {
   final double current, proposed;
   final int high, low;
   final List<TherapyCase> cases;
+}
+
+/// What happened, never a glucose or therapy value (FR-22). The patient is there for physicians only.
+class AppNotification {
+  AppNotification.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        type = j['type'],
+        at = _time(j['created_at'])!,
+        read = j['read'],
+        patientId = j['patient_id'],
+        patientName = j['patient_name'];
+  final String id, type;
+  final DateTime at;
+  final bool read;
+  final String? patientId, patientName;
 }

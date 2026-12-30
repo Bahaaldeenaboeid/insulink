@@ -17,6 +17,8 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Voice entry, Arabic or English: fills a draft, the patient confirms | FR-09 | `POST /api/v1/ai/voice` |
 | Meter photo: reads value, date and time, the patient confirms | FR-06 | `POST /api/v1/ai/meter-photo` |
 | Timeline by day and hour | FR-11 | `GET /api/v1/entries/timeline` |
+| Food search in the Palestinian food table ([docs/food-table.md](docs/food-table.md)) | FR-07 | `GET /api/v1/foods?q=` |
+| Notifications, for both sides | FR-22, FR-03 | `GET /api/v1/notifications`, `POST /api/v1/notifications/read` |
 | Limits and alerts set by the physician | FR-12 | `PUT /api/v1/patients/{id}/thresholds` |
 | Physician instruction rules → pop-up for the patient | FR-13 | `/api/v1/patients/{id}/instruction-rules` |
 | Data delivered on the physician's schedule; critical alerts at once | FR-03, BR-09 | `GET /api/v1/patients/{id}/readings` |
@@ -32,8 +34,8 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Check alarms: daily times chosen by the patient, kept on the phone, ring without internet and after a restart (Android) | not in the SRS yet | `client/lib/alarms.dart` |
 | **Physician dashboard** (same app, in the browser; Arabic or English): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
 
-Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), a daily check for ICR/ISF suggestions (they are checked when the physician opens the page), push notifications, export and deletion.
-In the app: food search, offline entries, notifications from the server.
+Not built yet: daily pattern detection (FR-14), a daily check for ICR/ISF suggestions (they are checked when the physician opens the page), push notifications, export and deletion.
+In the app: offline entries.
 
 ## Run the backend on your computer
 

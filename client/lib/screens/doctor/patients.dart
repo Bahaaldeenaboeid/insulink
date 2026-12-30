@@ -6,6 +6,7 @@ import '../../app_state.dart';
 import '../../models.dart';
 import '../../strings.dart';
 import '../../widgets.dart';
+import '../notifications.dart';
 import 'patient.dart';
 import 'plan_form.dart';
 
@@ -121,7 +122,9 @@ class _PatientsScreenState extends State<PatientsScreen> {
     final patients = _patients;
     return Scaffold(
       appBar: AppBar(title: Text(s('patients')), actions: [
+        NotificationBell(onClosed: _load),
         IconButton(icon: const Icon(Icons.refresh), tooltip: s('refresh'), onPressed: _load),
+        const ThemeButton(),
         const LanguageButton(),
         IconButton(icon: const Icon(Icons.logout), tooltip: s('sign_out'), onPressed: app.api.signOut),
       ]),

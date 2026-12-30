@@ -30,6 +30,8 @@ class ReadingFormScreen extends StatefulWidget {
 
 class _ReadingFormScreenState extends State<ReadingFormScreen> {
   final _form = GlobalKey<FormState>();
+  bool _noInsulin = false; // the patient said so; a missing answer is not a no
+  bool _showNote = false;
   final _value = TextEditingController();
   final _note = TextEditingController();
   String? _meter; // null = a number, otherwise HI or LO
@@ -92,6 +94,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   void _addNote(String text, {required bool medical}) {
     _note.text = [_note.text.trim(), text].where((x) => x.isNotEmpty).join('\n');
     _noteSource = 'voice';
+    _showNote = true;
     _medical = _medical || medical;
   }
 
@@ -130,6 +133,7 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
       _exercise = Exercise(type: x['type'], minutes: x['duration_min'], intensity: x['intensity'], at: at(x['started_at']), source: 'voice');
     }
     for (final i in d['insulin']) {
+      _noInsulin = false;
       _insulin.add(Insulin(kind: i['kind'], units: (i['units'] as num?)?.toDouble(), at: at(i['taken_at']), source: 'voice'));
     }
     if (d['notes'] case final n?) _addNote(n['text'], medical: n['is_medical']);
@@ -171,7 +175,12 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
       };
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    final missing = _form.currentState!.validateGranularly();
+    if (missing.isNotEmpty) {
+      // Save is always visible, the question may have scrolled away
+      await Scrollable.ensureVisible(missing.first.context, duration: const Duration(milliseconds: 250), alignment: 0.2);
+      return;
+    }
     if (_incomplete) throw ApiError('incomplete');
     final app = AppState.of(context), s = S.of(context);
     final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
@@ -265,7 +274,11 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
 
   Future<void> _editInsulin([Insulin? old]) async {
     final i = await showDialog<Insulin>(context: context, builder: (_) => _InsulinDialog(at: _at, old: old));
-    if (i != null) setState(() => old == null ? _insulin.add(i) : _insulin[_insulin.indexOf(old)] = i);
+    if (i == null) return;
+    setState(() {
+      _noInsulin = false;
+      old == null ? _insulin.add(i) : _insulin[_insulin.indexOf(old)] = i;
+    });
   }
 
   @override
@@ -288,103 +301,120 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
       },
       child: Scaffold(
         appBar: AppBar(title: Text(s('new_reading'))),
-        body: Form(
-          key: _form,
-          child: PageBody(children: [
-            Row(spacing: 12, children: [
-              Expanded(child: OutlinedButton.icon(onPressed: _speak, icon: const Icon(Icons.mic), label: Text(s('voice')))),
-              Expanded(child: OutlinedButton.icon(onPressed: _photograph, icon: const Icon(Icons.photo_camera), label: Text(s('photo')))),
-            ]),
-            if (_usesAi || _transcript != null)
-              Card(
-                color: Theme.of(context).colorScheme.secondaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                    Row(spacing: 8, children: [
-                      const Icon(Icons.auto_awesome),
-                      Expanded(child: Text(s('ai_filled'), style: titles)),
-                    ]),
-                    if (_transcript != null) Text(s('you_said', {'a': _transcript!})),
-                    for (final i in _check)
-                      Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                        const Icon(Icons.error_outline, size: 20),
-                        Expanded(child: Text(s.check(i.code, i.detail))),
-                      ]),
+        body: Column(children: [
+          Expanded(child: MediaQuery.removePadding(context: context, removeBottom: true, child: _fields(s, titles, item))),
+          _SaveBar(child: ActionButton(label: s(_usesAi ? 'confirm_save' : 'save'), onPressed: _save)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _fields(S s, TextStyle? titles, _Item item) {
+    final colors = Theme.of(context).colorScheme, now = DateTime.now();
+    final today = DateUtils.isSameDay(_at, now);
+    return Form(
+      key: _form,
+      child: PageBody(children: [
+        Row(spacing: 12, children: [
+          Expanded(child: OutlinedButton.icon(onPressed: _speak, icon: const Icon(Icons.mic), label: Text(s('voice')))),
+          Expanded(child: OutlinedButton.icon(onPressed: _photograph, icon: const Icon(Icons.photo_camera), label: Text(s('photo')))),
+        ]),
+        if (_usesAi || _transcript != null)
+          Card(
+            margin: EdgeInsets.zero,
+            color: colors.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                Row(spacing: 8, children: [
+                  const Icon(Icons.auto_awesome),
+                  Expanded(child: Text(s('ai_filled'), style: titles)),
+                ]),
+                if (_transcript != null) Text(s('you_said', {'a': _transcript!})),
+                for (final i in _check)
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                    const Icon(Icons.error_outline, size: 20),
+                    Expanded(child: Text(s.check(i.code, i.detail))),
                   ]),
-                ),
-              ),
-            if (_meter == null)
-              Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
-                Expanded(
-                  child: TextFormField(
-                    key: const ValueKey('glucose'),
-                    controller: _value,
-                    autofocus: widget.start == StartWith.typing,
-                    keyboardType: _decimal,
-                    textDirection: TextDirection.ltr,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                    decoration: InputDecoration(labelText: s('glucose')),
-                    validator: _unit == 'mg/dL' ? number(s, 1, 1500) : number(s, 0.1, 83.3),
-                  ),
-                ),
-                DropdownMenu<String>(
-                  initialSelection: _unit,
-                  requestFocusOnTap: false,
-                  width: 130,
-                  onSelected: (u) => setState(() => _unit = u),
-                  dropdownMenuEntries: const [
-                    DropdownMenuEntry(value: 'mg/dL', label: 'mg/dL'),
-                    DropdownMenuEntry(value: 'mmol/L', label: 'mmol/L'),
-                  ],
-                ),
               ]),
-            Row(spacing: 12, children: [
-              Text(s('meter_shows')),
-              Expanded(
-                child: SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(value: '', label: Text(s('m_number'))),
-                    const ButtonSegment(value: 'HI', label: Text('HI')),
-                    const ButtonSegment(value: 'LO', label: Text('LO')),
-                  ],
-                  selected: {_meter ?? ''},
-                  onSelectionChanged: (v) => setState(() => _meter = v.first.isEmpty ? null : v.first),
-                ),
-              ),
-            ]),
-            OutlinedButton.icon(
-              onPressed: _pickTime,
-              icon: const Icon(Icons.schedule),
-              label: Text('${fmtDay(context, _at)} · ${fmtTime(context, _at)}'),
             ),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-              Text(s('context'), style: titles),
-              Wrap(spacing: 8, runSpacing: 4, children: [
-                for (final c in contexts)
-                  ChoiceChip(
-                      label: Text(s(c)), selected: c == _shownContext, onSelected: (_) => setState(() => _context = c)),
-              ]),
-              if (_context == null) Text(s('suggested'), style: Theme.of(context).textTheme.bodySmall),
-            ]),
-            const Divider(),
-            Text(s('optional'), style: titles),
-            for (final m in _meals)
-              item(
-                  Icons.restaurant,
-                  m.description,
-                  [fmtTime(context, m.at ?? _at), ?m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})].join(' · '),
-                  () => _editMeal(m),
-                  () => _meals.remove(m)),
-            if (_exercise case final x?)
-              item(
-                  Icons.directions_walk,
-                  x.type,
-                  [fmtTime(context, x.at ?? _at), if (x.minutes != null) s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)].join(' · '),
-                  () => _editExercise(x),
-                  () => _exercise = null,
-                  complete: x.minutes != null),
+          ),
+        _Section(title: s('how_much_sugar'), children: [
+          if (_meter == null) ...[
+            TextFormField(
+              key: const ValueKey('glucose'),
+              controller: _value,
+              autofocus: widget.start == StartWith.typing,
+              keyboardType: _decimal,
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.displayMedium,
+              decoration: InputDecoration(labelText: s('glucose')),
+              validator: _unit == 'mg/dL' ? number(s, 1, 1500) : number(s, 0.1, 83.3),
+            ),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'mg/dL', label: Text('mg/dL')),
+                ButtonSegment(value: 'mmol/L', label: Text('mmol/L')),
+              ],
+              selected: {_unit!},
+              onSelectionChanged: (v) => setState(() => _unit = v.first),
+            ),
+          ],
+          Row(spacing: 12, children: [
+            Flexible(child: Text(s('meter_shows'))),
+            Expanded(
+              flex: 3,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(value: '', label: Text(s('m_number'))),
+                  const ButtonSegment(value: 'HI', label: Text('HI')),
+                  const ButtonSegment(value: 'LO', label: Text('LO')),
+                ],
+                selected: {_meter ?? ''},
+                onSelectionChanged: (v) => setState(() => _meter = v.first.isEmpty ? null : v.first),
+              ),
+            ),
+          ]),
+        ]),
+        _Section(title: s('context'), children: [
+          OutlinedButton.icon(
+            onPressed: _pickTime,
+            icon: const Icon(Icons.schedule),
+            label: Text('${today ? s('today') : fmtDay(context, _at)} · ${fmtTime(context, _at)}'),
+          ),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final c in contexts)
+              ChoiceChip(label: Text(s(c)), selected: c == _shownContext, onSelected: (_) => setState(() => _context = c)),
+          ]),
+          if (_context == null) Text(s('suggested'), style: Theme.of(context).textTheme.bodySmall),
+        ]),
+        FormField<bool>(
+          key: const ValueKey('insulin'),
+          validator: (_) => _insulin.isEmpty && !_noInsulin ? s('insulin_answer') : null,
+          builder: (field) => _Section(title: s('insulin_question'), children: [
+            SegmentedButton<bool>(
+              emptySelectionAllowed: true, // nothing is chosen for the patient
+              segments: [
+                ButtonSegment(value: true, label: Text(s('insulin_yes'))),
+                ButtonSegment(value: false, label: Text(s('insulin_no'))),
+              ],
+              selected: {if (_insulin.isNotEmpty) true else if (_noInsulin) false},
+              onSelectionChanged: (v) {
+                if (v.isEmpty) return; // the same answer again
+                if (v.first) {
+                  _editInsulin();
+                } else {
+                  setState(() {
+                    _insulin.clear();
+                    _noInsulin = true;
+                  });
+                }
+              },
+            ),
+            if (field.hasError && _insulin.isEmpty && !_noInsulin)
+              Text(field.errorText!, style: TextStyle(color: colors.error)),
             for (final i in _insulin)
               item(
                   Icons.vaccines_outlined,
@@ -393,33 +423,116 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
                   () => _editInsulin(i),
                   () => _insulin.remove(i),
                   complete: i.kind != null && i.units != null),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              ActionChip(avatar: const Icon(Icons.restaurant), label: Text(s('meal')), onPressed: _editMeal),
-              if (_exercise == null)
-                ActionChip(avatar: const Icon(Icons.directions_walk), label: Text(s('exercise')), onPressed: _editExercise),
-              ActionChip(avatar: const Icon(Icons.vaccines_outlined), label: Text(s('insulin')), onPressed: _editInsulin),
-            ]),
-            TextFormField(
-              controller: _note,
-              maxLength: 2000,
-              minLines: 1,
-              maxLines: 5,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(labelText: s('notes')),
-            ),
-            if (_note.text.trim().isNotEmpty)
-              CheckboxListTile(
-                value: _medical,
-                onChanged: (v) => setState(() => _medical = v!),
-                controlAffinity: ListTileControlAffinity.leading,
-                title: Text(s('medical_note')),
-              ),
-            ActionButton(label: s(_usesAi ? 'confirm_save' : 'save'), onPressed: _save),
+            if (_insulin.isNotEmpty)
+              TextButton.icon(onPressed: _editInsulin, icon: const Icon(Icons.add), label: Text(s('insulin_more'))),
           ]),
         ),
-      ),
+        Text(s('optional'), style: titles),
+        for (final m in _meals)
+          item(
+              Icons.restaurant,
+              m.description,
+              [fmtTime(context, m.at ?? _at), ?m.portion, if (m.carbs != null) s('grams', {'a': plain(m.carbs!)})].join(' · '),
+              () => _editMeal(m),
+              () => _meals.remove(m)),
+        if (_exercise case final x?)
+          item(
+              Icons.directions_walk,
+              x.type,
+              [fmtTime(context, x.at ?? _at), if (x.minutes != null) s('min', {'a': '${x.minutes}'}), if (x.intensity != null) s(x.intensity!)].join(' · '),
+              () => _editExercise(x),
+              () => _exercise = null,
+              complete: x.minutes != null),
+        if (_showNote) ...[
+          TextFormField(
+            controller: _note,
+            maxLength: 2000,
+            minLines: 2,
+            maxLines: 5,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(labelText: s('notes')),
+          ),
+          if (_note.text.trim().isNotEmpty)
+            CheckboxListTile(
+              value: _medical,
+              onChanged: (v) => setState(() => _medical = v!),
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(s('medical_note')),
+            ),
+        ],
+        LayoutBuilder(
+          builder: (_, box) => Wrap(spacing: 12, runSpacing: 12, children: [
+            for (final (icon, key, add) in [
+              (Icons.restaurant, 'meal', () => _editMeal()),
+              if (_exercise == null) (Icons.directions_walk, 'exercise', () => _editExercise()),
+              if (!_showNote) (Icons.edit_note, 'notes', () async => setState(() => _showNote = true)),
+            ])
+              SizedBox(
+                width: (box.maxWidth - 12) / 2,
+                child: FilledButton.tonalIcon(onPressed: add, icon: Icon(icon), label: Text(s(key))),
+              ),
+          ]),
+        ),
+      ]),
     );
   }
+}
+
+typedef _Item = Widget Function(IconData icon, String title, String detail, VoidCallback edit, VoidCallback remove, {bool complete});
+
+/// One question of the form.
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            ...children,
+          ]),
+        ),
+      );
+}
+
+/// Keeps Save in reach at the bottom, also above the keyboard.
+class _SaveBar extends StatelessWidget {
+  const _SaveBar({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Theme.of(context).cardTheme.color,
+        child: SafeArea(
+          top: false,
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 12), child: child),
+            ),
+          ),
+        ),
+      );
+}
+
+/// A question answered by one tap.
+class _Choices<T> extends StatelessWidget {
+  const _Choices({this.title, required this.options, required this.selected, required this.onSelected});
+  final String? title;
+  final Map<T, String> options;
+  final T? selected;
+  final ValueChanged<T> onSelected;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 4, children: [
+        if (title != null) Text(title!),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final MapEntry(:key, :value) in options.entries)
+            ChoiceChip(label: Text(value), selected: key == selected, onSelected: (_) => onSelected(key)),
+        ]),
+      ]);
 }
 
 /// Common frame of the three "add" dialogs: fields, the time it happened, Add / Cancel.
@@ -463,7 +576,7 @@ class _AddDialogState extends State<_AddDialog> {
           OutlinedButton.icon(
             onPressed: _pick,
             icon: const Icon(Icons.schedule),
-            label: Text('${s('time')}: ${fmtDay(context, _at)} · ${fmtTime(context, _at)}'),
+            label: Text('${DateUtils.isSameDay(_at, DateTime.now()) ? s('today') : fmtDay(context, _at)} · ${fmtTime(context, _at)}'),
           ),
         ]),
       ),
@@ -492,6 +605,44 @@ class _MealDialogState extends State<_MealDialog> {
   late final _food = TextEditingController(text: widget.old?.description);
   late final _portion = TextEditingController(text: widget.old?.portion);
   late final _carbs = TextEditingController(text: widget.old?.carbs == null ? '' : plain(widget.old!.carbs!));
+  static final _sizes = {0.5: '½', 1.0: '1', 1.5: '1.5', 2.0: '2', 3.0: '3'};
+  List<Food>? _foods; // null = not loaded; then everything is typed
+  Food? _picked;
+  double _size = 1;
+
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_asked) _load(AppState.of(context));
+    _asked = true;
+  }
+
+  Future<void> _load(AppState app) async {
+    try {
+      final foods = await app.foods();
+      if (mounted) setState(() => _foods = foods);
+    } on ApiError {
+      // typing always works
+    }
+  }
+
+  void _pick(Food f, [double size = 1]) => setState(() {
+        _picked = f;
+        _size = size;
+        _food.text = f.nameAr;
+        _portion.text = size == 1 ? f.portion : '${_sizes[size]} × ${f.portion}';
+        _carbs.text = plain((f.carbs * size * 10).round() / 10);
+      });
+
+  /// Another food: the portion and the carbohydrates of the first one no longer count.
+  void _typed(String text) => setState(() {
+        if (_picked == null || text == _picked!.nameAr) return;
+        _picked = null;
+        _portion.clear();
+        _carbs.clear();
+      });
 
   @override
   void dispose() {
@@ -510,33 +661,70 @@ class _MealDialogState extends State<_MealDialog> {
       oldAt: widget.old?.at,
       edit: widget.old != null,
       result: (at) {
-        final carbs = parseNumber(_carbs.text), old = widget.old;
+        final carbs = parseNumber(_carbs.text), old = widget.old, f = _picked;
+        final fromTable = f != null ? carbs == (f.carbs * _size * 10).round() / 10 : carbs == old?.carbs && _food.text.trim() == old?.description;
         return Meal(
             description: _food.text.trim(),
             portion: _portion.text.trim().isEmpty ? null : _portion.text.trim(),
             carbs: carbs,
-            foodId: carbs == old?.carbs ? old?.foodId : null, // no longer the number from the food table
+            foodId: fromTable ? f?.id ?? old?.foodId : null, // otherwise it is the patient's own number
             at: at,
             source: old?.source ?? 'text');
       },
       fields: [
         TextFormField(
           controller: _food,
-          autofocus: true,
+          onChanged: _typed,
           maxLength: 200,
-          decoration: InputDecoration(labelText: s('food'), counterText: ''),
+          decoration: InputDecoration(labelText: s('food'), counterText: '', prefixIcon: const Icon(Icons.search)),
           validator: (v) => v!.trim().isEmpty ? s('required') : null,
         ),
-        TextFormField(
-            controller: _portion, maxLength: 100, decoration: InputDecoration(labelText: s('portion'), counterText: '')),
+        if (_picked == null && widget.old == null && _foods != null) ..._list(s),
+        if (_picked case final f?)
+          _Choices(title: '${s('how_many')} ${f.portion}', options: _sizes, selected: _size, onSelected: (x) => _pick(f, x))
+        else
+          TextFormField(
+              controller: _portion, maxLength: 100, decoration: InputDecoration(labelText: s('portion'), counterText: '')),
         TextFormField(
           controller: _carbs,
           keyboardType: _decimal,
           decoration: InputDecoration(labelText: s('carbs')),
           validator: number(s, 0, 400, optional: true),
         ),
+        if (_picked != null) Text(s('food_estimate'), style: Theme.of(context).textTheme.bodySmall),
       ],
     );
+  }
+
+  List<Widget> _list(S s) {
+    final found = searchFoods(_foods!, _food.text);
+    if (found.isEmpty) return [Text(s('food_missing'))];
+    return [
+      SizedBox(
+        width: 400, // a fixed size, because a dialog cannot measure a list
+        height: found.length < 3 ? found.length * 72 : 216,
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListView.builder(
+            padding: EdgeInsets.zero,
+            itemCount: found.length,
+            itemExtent: 72,
+            itemBuilder: (_, i) {
+              final f = found[i];
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(f.nameAr, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${s('grams', {'a': plain(f.carbs)})} · ${f.portion}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () {
+                  FocusScope.of(context).unfocus();
+                  _pick(f);
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    ];
   }
 }
 
@@ -577,26 +765,31 @@ class _ExerciseDialogState extends State<_ExerciseDialog> {
       fields: [
         TextFormField(
           controller: _type,
-          autofocus: true,
+          onChanged: (_) => setState(() {}),
           maxLength: 100,
           decoration: InputDecoration(labelText: s('exercise_type'), counterText: ''),
           validator: (v) => v!.trim().isEmpty ? s('required') : null,
         ),
+        _Choices(
+            options: {for (final x in ['x_walk', 'x_run', 'x_football', 'x_bike', 'x_house']) s(x): s(x)},
+            selected: _type.text.trim(),
+            onSelected: (x) => setState(() => _type.text = x)),
         TextFormField(
           controller: _minutes,
+          onChanged: (_) => setState(() {}),
           keyboardType: TextInputType.number,
           decoration: InputDecoration(labelText: s('minutes')),
           validator: number(s, 1, 600, whole: true),
         ),
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          initialValue: _intensity,
-          decoration: InputDecoration(labelText: s('intensity')),
-          items: [
-            for (final i in ['low', 'moderate', 'high']) DropdownMenuItem(value: i, child: Text(s(i)))
-          ],
-          onChanged: (v) => _intensity = v,
-        ),
+        _Choices(
+            options: {for (final m in [15, 30, 45, 60]) m: s('min', {'a': '$m'})},
+            selected: parseNumber(_minutes.text)?.round(),
+            onSelected: (m) => setState(() => _minutes.text = '$m')),
+        _Choices(
+            title: s('intensity'),
+            options: {for (final i in ['low', 'moderate', 'high']) i: s(i)},
+            selected: _intensity,
+            onSelected: (i) => setState(() => _intensity = i == _intensity ? null : i)),
       ],
     );
   }
@@ -631,15 +824,20 @@ class _InsulinDialogState extends State<_InsulinDialog> {
       edit: widget.old != null,
       result: (at) => Insulin(kind: _kind!, units: parseNumber(_units.text)!, at: at, source: widget.old?.source ?? 'text'),
       fields: [
-        DropdownButtonFormField<String>(
-          isExpanded: true,
+        FormField<String>(
           initialValue: _kind,
-          decoration: InputDecoration(labelText: s('kind')),
-          items: [
-            for (final k in ['rapid', 'basal']) DropdownMenuItem(value: k, child: Text(s(k)))
-          ],
-          onChanged: (v) => _kind = v,
-          validator: (v) => v == null ? s('required') : null,
+          validator: (_) => _kind == null ? s('required') : null,
+          builder: (field) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _Choices(
+                title: s('kind'),
+                options: {for (final k in ['rapid', 'basal']) k: s(k)},
+                selected: _kind,
+                onSelected: (k) {
+                  setState(() => _kind = k);
+                  field.didChange(k);
+                }),
+            if (field.errorText case final e?) Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ]),
         ),
         TextFormField(
           controller: _units,

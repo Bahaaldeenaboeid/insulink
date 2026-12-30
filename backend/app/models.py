@@ -568,3 +568,26 @@ class SuggestionDecision(BaseModel):
         self.value = round(self.value, 1) if self.value is not None else None
         self.note = (self.note or "").strip() or None
         return self
+
+
+class FoodOut(BaseModel):
+    """One standard portion from the Palestinian food table (FR-07)."""
+    id: UUID
+    name_ar: str
+    name_en: str
+    portion: str
+    carbs_g: float
+
+
+class NotificationOut(BaseModel):
+    """FR-22: what happened and when. No glucose or therapy values."""
+    id: UUID
+    type: str
+    created_at: datetime
+    read: bool
+    patient_id: Optional[UUID] = None  # for the physician
+    patient_name: Optional[str] = None
+
+
+class NotificationIds(BaseModel):
+    ids: list[UUID] = Field(max_length=100)

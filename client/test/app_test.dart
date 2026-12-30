@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:insulink/main.dart';
+import 'package:insulink/strings.dart';
 import 'package:insulink/widgets.dart';
 
 import 'fake_server.dart';
@@ -109,6 +110,7 @@ void main() {
     await press(t, 'Save');
     expect(txt('This field is required'), findsOneWidget);
     await t.enterText(field('Glucose'), '2000');
+    await press(t, 'No, I did not');
     await press(t, 'Save');
     expect(txt('Enter a number from 1 to 1500'), findsOneWidget);
     expect(server.posted[saved], isNull);
@@ -126,11 +128,11 @@ void main() {
     await t.enterText(field('Type of exercise'), 'Walking');
     await t.enterText(field('Duration (minutes)'), '30');
     await press(t, 'Add');
-    await press(t, 'Insulin');
-    await press(t, 'Type');
+    await press(t, 'Yes, I did');
     await press(t, 'Rapid-acting');
     await t.enterText(field('Units'), '4.5');
     await press(t, 'Add');
+    await press(t, 'Notes');
     await t.enterText(field('Notes'), 'Felt tired');
     await press(t, 'Save');
     final e = server.posted[saved]!.single;
@@ -151,6 +153,7 @@ void main() {
     await open(t);
     await press(t, 'New reading');
     await t.enterText(field('Glucose'), '650');
+    await press(t, 'No, I did not');
     await press(t, 'Save');
     expect(txt('Are you sure?'), findsOneWidget);
     await press(t, 'Cancel');
@@ -168,6 +171,7 @@ void main() {
     await open(t);
     await press(t, 'New reading');
     await press(t, 'HI');
+    await press(t, 'No, I did not');
     server.onReading = (_) => FakeServer.json(reading(value: null, flag: 'above_range'), 201);
     await press(t, 'Save');
     final e = server.posted[saved]!.single;
@@ -182,6 +186,7 @@ void main() {
     await open(t);
     await press(t, 'New reading');
     await t.enterText(field('Glucose'), '260');
+    await press(t, 'No, I did not');
     await press(t, 'Save');
     expect(txt(words), findsOneWidget);
     expect(has(RegExp(r'Dr\. A · الأحد.*20.*2026')), findsOneWidget);
@@ -193,6 +198,7 @@ void main() {
     await open(t);
     await press(t, 'New reading');
     await t.enterText(field('Glucose'), '143');
+    await press(t, 'No, I did not');
     server.offline = true;
     await press(t, 'Save');
     expect(has('could not be reached'), findsOneWidget);
@@ -215,7 +221,11 @@ void main() {
     await press(t, 'Timeline');
     expect(txt('Low'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
-    expect(txt('Maqluba · 1 plate · 75 g carbs'), findsOneWidget);
+    expect(find.text('Maqluba'), findsOneWidget);
+    expect(find.text('1 plate · ${const S('ar')('grams', {'a': '75'})}'), findsOneWidget);
+    expect(find.text('الليل'), findsOneWidget); // only the parts of the day with entries
+    expect(txt('Morning'), findsNothing);
+    expect(find.text('!'), findsOneWidget); // the hour of the low reading
     await press(t, 'Meals');
     expect(find.byType(GlucoseValue), findsOneWidget);
     await press(t, 'Insulin');
@@ -246,9 +256,10 @@ void main() {
     server.onReading = (_) => FakeServer.error(422, 'confirm_extreme');
     await open(t, language: 'ar');
     await press(t, 'قراءة جديدة');
-    expect(has('${DateTime.now().year}'), findsWidgets);
+    expect(has(RegExp(r'\d\d:\d\d')), findsWidgets);
     expect(has(RegExp('[٠-٩]')), findsNothing);
     await t.enterText(field('السكر'), '650');
+    await press(t, 'لا، لم آخذ');
     await press(t, 'حفظ');
     expect(has('\u2066650 mg/dL\u2069'), findsOneWidget);
   });
