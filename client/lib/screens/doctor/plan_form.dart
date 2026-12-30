@@ -43,7 +43,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
     final ok = _form.currentState!.validate();
     setState(() => _dayMissing = _needsDays && _days.isEmpty);
     if (!ok || _dayMissing) return;
-    final api = AppState.of(context).api, nav = Navigator.of(context);
+    final api = AppState.of(context).api;
     final amount = parseNumber(_amount.text);
     final body = {
       'care_end': _end == null ? null : isoDay(_end!),
@@ -53,13 +53,14 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
         if (_needsDays) 'weekdays': _days.toList()..sort(),
       },
       'critical_bypass': _critical,
-      if (amount != null) 'price': {'amount': amount, 'currency': _currency, 'period': _period},
+      'price': amount == null ? null : {'amount': amount, 'currency': _currency, 'period': _period},
     };
     if (widget.patient case final p?) {
       await api.changePlan(p.linkId, body);
-      nav.pop();
+      if (mounted) closePage(context);
     } else {
-      nav.pop(await api.addPatient({...body, 'patient_name': _name.text.trim()}));
+      final added = await api.addPatient({...body, 'patient_name': _name.text.trim()});
+      if (mounted) closePage(context, added);
     }
   }
 
@@ -80,7 +81,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
     if (sure != true) return;
     try {
       await api.changePlan(p.linkId, {'end_now': true});
-      nav.popUntil((r) => r.isFirst);
+      if (mounted) nav.popUntil((r) => r.isFirst);
     } catch (e) {
       if (mounted) showError(context, e);
     }

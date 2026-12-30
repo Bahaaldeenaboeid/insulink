@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'alarms.dart';
@@ -6,11 +7,11 @@ import 'config.dart';
 import 'devices.dart';
 import 'strings.dart';
 
-enum Stage { loading, offline, signedOut, needsProfile, physician, ready }
+enum Stage { loading, offline, signedOut, needsProfile, wrongSide, physician, ready }
 
 /// Who is signed in, which screen comes first, and the chosen language and unit.
 class AppState extends ChangeNotifier {
-  AppState(this.api, {this.devices = const Devices()}) {
+  AppState(this.api, {this.devices = const Devices(), this.web = kIsWeb}) {
     api.onSignedOut = () {
       name = '';
       _go(Stage.signedOut);
@@ -20,6 +21,9 @@ class AppState extends ChangeNotifier {
   final Api api;
   final Devices devices;
 
+  /// The website is for physicians, the phone app for patients.
+  final bool web;
+
   /// The patient agreed that voice notes, photos and report data go to AI services abroad (SRS 8.3).
   bool aiConsent = false;
   /// Daily check alarms, earliest first. Kept on this phone.
@@ -28,8 +32,12 @@ class AppState extends ChangeNotifier {
   bool _settingAlarms = false, _alarmsChanged = false;
   Stage stage = Stage.loading;
   String name = '';
-  Locale locale = const Locale('ar');
+  String _language = 'ar'; // the physician's choice
   String unit = 'mg/dL';
+
+  /// Physicians choose the language. Patients use Arabic only, also in the message that sends them to the app.
+  bool get canSwitchLanguage => web && stage != Stage.wrongSide;
+  Locale get locale => Locale(canSwitchLanguage ? _language : 'ar');
 
   void _go(Stage s) {
     stage = s;
@@ -37,7 +45,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> start() async {
-    if (await api.store.read('language') case final l?) locale = Locale(l);
+    if (await api.store.read('language') case final l?) _language = l;
     unit = await api.store.read('unit') ?? unit;
     alarms = CheckAlarm.decode(await api.store.read('alarms'));
     if (alarms.isNotEmpty) syncAlarms(); // the time zone or a permission may have changed
@@ -53,7 +61,8 @@ class AppState extends ChangeNotifier {
       if (me == null) return _go(Stage.needsProfile);
       name = me.name;
       aiConsent = me.aiConsent;
-      _go(me.role == 'patient' ? Stage.ready : Stage.physician);
+      final patient = me.role == 'patient';
+      _go(patient == web ? Stage.wrongSide : (patient ? Stage.ready : Stage.physician));
     } on ApiError catch (e) {
       if (e.code != 'signed_out') _go(Stage.offline);
     }
@@ -77,7 +86,7 @@ class AppState extends ChangeNotifier {
     _settingAlarms = true;
     while (_alarmsChanged) {
       _alarmsChanged = false;
-      final s = S(locale.languageCode);
+      const s = S('ar'); // only patients have alarms
       try {
         alarmStatus = await phone.set(alarms, title: s('alarm_title'), channel: s('alarms'));
       } catch (e) {
@@ -113,10 +122,9 @@ class AppState extends ChangeNotifier {
   }
 
   void toggleLanguage() {
-    locale = Locale(locale.languageCode == 'ar' ? 'en' : 'ar');
-    api.store.write('language', locale.languageCode);
-    notifyListeners();
-    if (alarms.isNotEmpty) syncAlarms(); // the alarm's text
+    _language = _language == 'ar' ? 'en' : 'ar';
+    api.store.write('language', _language);
+    notifyListeners(); // both languages are in the app: nothing is loaded again
   }
 
   void rememberUnit(String u) {

@@ -42,7 +42,7 @@ void main() {
   }
 
   Future<void> press(WidgetTester t, String text) async {
-    final f = find.text(text).last;
+    final f = txt(text).last;
     await t.ensureVisible(f);
     await settle(t);
     await t.tap(f);
@@ -55,16 +55,17 @@ void main() {
     await press(t, 'Huda');
     await press(t, 'Lifestyle advice');
     await press(t, 'Draft advice');
-    expect(find.textContaining('58 mg/dL'), findsNWidgets(2)); // the readings behind each draft
+    expect(server.posted['/api/v1/patients/p/advice/drafts']!.single['language'], 'ar'); // the patient reads it
+    expect(has('58 mg/dL'), findsNWidgets(2)); // the readings behind each draft
     await t.enterText(find.byType(TextField).first, 'Eat half a banana before football.');
     await press(t, 'Reject'); // the second draft
-    expect(find.text('Sleep at a regular time.'), findsNothing);
+    expect(txt('Sleep at a regular time.'), findsNothing);
     await press(t, 'Approve and send');
     expect(server.posted['/api/v1/patients/p/advice/1/decision']!.single, {'decision': 'approve', 'message': 'Eat half a banana before football.'});
-    expect(find.text('Waiting for your decision'), findsNothing);
-    expect(find.text('The patient sees now'), findsOneWidget);
+    expect(txt('Waiting for your decision'), findsNothing);
+    expect(txt('The patient sees now'), findsOneWidget);
     await press(t, 'Withdraw');
-    expect(find.text('Eat half a banana before football.'), findsNothing);
+    expect(txt('Eat half a banana before football.'), findsNothing);
   });
 
   testWidgets('empty text cannot be sent, and the reason is shown when there are no drafts', (t) async {
@@ -80,7 +81,7 @@ void main() {
       ..newDrafts = []
       ..draftStatus = 'no_pattern';
     await press(t, 'Replace the drafts');
-    expect(find.textContaining('No repeated pattern'), findsOneWidget);
+    expect(has('No repeated pattern'), findsOneWidget);
   });
 
   for (final language in ['ar', 'en']) {
@@ -92,9 +93,9 @@ void main() {
             'approved_at': DateTime.now().toUtc().toIso8601String()}
         ];
       await open(t, size: const Size(720, 1280), ratio: 2, language: language);
-      expect(find.text('Eat half a banana before football.'), findsOneWidget);
-      expect(find.text(language == 'ar' ? 'نصائح من طبيبك' : 'Advice from your physician'), findsOneWidget);
-      expect(find.textContaining('Dr. A'), findsOneWidget);
+      expect(txt('Eat half a banana before football.'), findsOneWidget);
+      expect(txt(language == 'ar' ? 'نصائح من طبيبك' : 'Advice from your physician'), findsOneWidget);
+      expect(has('Dr. A'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   }
@@ -102,6 +103,6 @@ void main() {
   testWidgets('no advice, no card', (t) async {
     server.role = 'patient';
     await open(t);
-    expect(find.text('Advice from your physician'), findsNothing);
+    expect(txt('Advice from your physician'), findsNothing);
   });
 }

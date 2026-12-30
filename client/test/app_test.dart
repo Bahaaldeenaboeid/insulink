@@ -33,15 +33,15 @@ void main() {
 
   Future<void> press(WidgetTester t, String text) async {
     await settle(t); // let a focused field finish scrolling into view
-    final button = find.descendant(of: find.byType(ActionButton), matching: find.text(text));
-    final target = button.evaluate().isNotEmpty ? button : find.text(text).last; // not a page title with the same words
+    final button = find.descendant(of: find.byType(ActionButton), matching: txt(text));
+    final target = button.evaluate().isNotEmpty ? button : txt(text).last; // not a page title with the same words
     await t.ensureVisible(target);
     await settle(t);
     await t.tap(target);
     await settle(t);
   }
 
-  Finder field(String label) => find.widgetWithText(TextFormField, label);
+  Finder field(String label) => find.widgetWithText(TextFormField, tr(label));
   const saved = '/api/v1/entries/readings';
 
   testWidgets('sign up, then no way on without consent (FR-01, FR-24)', (t) async {
@@ -51,7 +51,7 @@ void main() {
     await t.enterText(field('Email'), 'lina@example.com');
     await t.enterText(field('Password'), 'short');
     await press(t, 'Create account');
-    expect(find.text('At least 8 characters'), findsOneWidget);
+    expect(txt('At least 8 characters'), findsOneWidget);
     await t.enterText(field('Password'), 'long-enough');
     await press(t, 'Create account');
     await t.enterText(field('Full name'), 'Lina');
@@ -60,8 +60,8 @@ void main() {
     await press(t, 'I agree to the processing of my health data');
     await press(t, 'Continue');
     expect(server.posted['/api/v1/me/profile']!.single,
-        {'role': 'patient', 'full_name': 'Lina', 'language': 'en', 'accept_processing': true, 'consent_text_version': '1.1'});
-    expect(find.text('Hello Lina'), findsOneWidget);
+        {'role': 'patient', 'full_name': 'Lina', 'language': 'ar', 'accept_processing': true, 'consent_text_version': '1.1'});
+    expect(txt('Hello Lina'), findsOneWidget);
   });
 
   testWidgets('email confirmation and wrong password are explained', (t) async {
@@ -71,17 +71,17 @@ void main() {
     await t.enterText(field('Email'), 'lina@example.com');
     await t.enterText(field('Password'), 'long-enough');
     await press(t, 'Create account');
-    expect(find.textContaining('confirmation link'), findsOneWidget);
+    expect(has('confirmation link'), findsOneWidget);
     await t.enterText(field('Password'), 'wrong-password');
     await press(t, 'Sign in');
-    expect(find.text('Wrong email or password.'), findsOneWidget);
+    expect(txt('Wrong email or password.'), findsOneWidget);
   });
 
   testWidgets('a physician sees the dashboard, not the patient app (FR-01)', (t) async {
     server.role = 'physician';
     await open(t);
-    expect(find.text('Patients'), findsOneWidget);
-    expect(find.text('New reading'), findsNothing);
+    expect(txt('Patients'), findsOneWidget);
+    expect(txt('New reading'), findsNothing);
   });
 
   testWidgets('the plan and price are shown before joining (FR-03)', (t) async {
@@ -89,28 +89,28 @@ void main() {
     await press(t, 'Join my physician');
     await t.enterText(field('Code'), 'WRONG234');
     await press(t, 'Show the plan');
-    expect(find.textContaining('not valid'), findsOneWidget);
+    expect(has('not valid'), findsOneWidget);
     await t.enterText(field('Code'), 'abcd 2345');
     await press(t, 'Show the plan');
-    expect(find.text('Dr. A'), findsOneWidget);
-    expect(find.text('${ltr('150 ILS')} per month'), findsOneWidget);
-    expect(find.text('Monday, Sunday at 20:00'), findsOneWidget);
+    expect(txt('Dr. A'), findsOneWidget);
+    expect(txt('${ltr('150 ILS')} per month'), findsOneWidget);
+    expect(txt('الاثنين، الأحد الساعة 20:00'), findsOneWidget);
     await press(t, 'Join my physician'); // not accepted yet
     expect(server.posted['/api/v1/links/join'], isNull);
     await press(t, 'I accept the plan and the price, and agree to share my health data with this physician');
     await press(t, 'Join my physician');
     expect(server.posted['/api/v1/links/join']!.single['code'], 'ABCD2345');
-    expect(find.text('Dr. A'), findsOneWidget); // now on the home screen
+    expect(txt('Dr. A'), findsOneWidget); // now on the home screen
   });
 
   testWidgets('a reading needs a possible value (FR-05, FR-10 a)', (t) async {
     await open(t);
     await press(t, 'New reading');
     await press(t, 'Save');
-    expect(find.text('This field is required'), findsOneWidget);
+    expect(txt('This field is required'), findsOneWidget);
     await t.enterText(field('Glucose'), '2000');
     await press(t, 'Save');
-    expect(find.text('Enter a number from 1 to 1500'), findsOneWidget);
+    expect(txt('Enter a number from 1 to 1500'), findsOneWidget);
     expect(server.posted[saved], isNull);
   });
 
@@ -141,7 +141,7 @@ void main() {
     expect(e['insulin'].single, containsPair('units', 4.5));
     expect(e['notes'], {'text': 'Felt tired', 'is_medical': false, 'source': 'text'});
     expect(e['measured_at'], endsWith('Z'));
-    expect(find.text('Reading saved'), findsOneWidget);
+    expect(txt('Reading saved'), findsOneWidget);
   });
 
   testWidgets('an extreme value asks first, and is saved only after yes (FR-10 b)', (t) async {
@@ -152,16 +152,16 @@ void main() {
     await press(t, 'New reading');
     await t.enterText(field('Glucose'), '650');
     await press(t, 'Save');
-    expect(find.text('Are you sure?'), findsOneWidget);
+    expect(txt('Are you sure?'), findsOneWidget);
     await press(t, 'Cancel');
     expect(server.posted[saved]!.length, 1);
-    expect(find.text('650'), findsOneWidget); // still in the form
+    expect(txt('650'), findsOneWidget); // still in the form
     await press(t, 'Save');
     await press(t, 'Yes, save');
     expect(server.posted[saved]!.last['confirmed_extreme'], isTrue);
-    expect(find.text('Very high'), findsOneWidget);
+    expect(txt('Very high'), findsOneWidget);
     await press(t, 'OK');
-    expect(find.text('Reading saved'), findsOneWidget);
+    expect(txt('Reading saved'), findsOneWidget);
   });
 
   testWidgets('the meter can show HI', (t) async {
@@ -183,10 +183,10 @@ void main() {
     await press(t, 'New reading');
     await t.enterText(field('Glucose'), '260');
     await press(t, 'Save');
-    expect(find.text(words), findsOneWidget);
-    expect(find.textContaining('Dr. A · Sun, Dec 20, 2026'), findsOneWidget);
+    expect(txt(words), findsOneWidget);
+    expect(has(RegExp(r'Dr\. A · الأحد.*20.*2026')), findsOneWidget);
     await press(t, 'OK');
-    expect(find.text(words), findsNothing);
+    expect(txt(words), findsNothing);
   });
 
   testWidgets('losing the connection keeps what was typed (NFR-10)', (t) async {
@@ -195,8 +195,8 @@ void main() {
     await t.enterText(field('Glucose'), '143');
     server.offline = true;
     await press(t, 'Save');
-    expect(find.textContaining('could not be reached'), findsOneWidget);
-    expect(find.text('143'), findsOneWidget);
+    expect(has('could not be reached'), findsOneWidget);
+    expect(txt('143'), findsOneWidget);
     server.offline = false;
     await press(t, 'Save');
     expect(server.posted[saved]!.single['value'], 143);
@@ -213,14 +213,14 @@ void main() {
     ];
     await open(t);
     await press(t, 'Timeline');
-    expect(find.text('Low'), findsOneWidget);
+    expect(txt('Low'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
-    expect(find.text('Maqluba · 1 plate · 75 g carbs'), findsOneWidget);
+    expect(txt('Maqluba · 1 plate · 75 g carbs'), findsOneWidget);
     await press(t, 'Meals');
     expect(find.byType(GlucoseValue), findsOneWidget);
     await press(t, 'Insulin');
-    expect(find.text('Nothing recorded on this day'), findsOneWidget);
-    await t.tap(find.byTooltip('Previous day'));
+    expect(txt('Nothing recorded on this day'), findsOneWidget);
+    await t.tap(find.byTooltip(tr('Previous day')));
     await settle(t);
     await press(t, 'All');
     expect(find.byType(GlucoseValue), findsNothing);
@@ -234,7 +234,7 @@ void main() {
     t.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await settle(t);
-    expect(Directionality.of(t.element(find.text('قراءة جديدة'))), TextDirection.rtl);
+    expect(Directionality.of(t.element(txt('قراءة جديدة'))), TextDirection.rtl);
     for (final screen in ['السجل اليومي', 'قراءة جديدة']) {
       await press(t, screen); // an overflow fails the test
       await t.tap(find.byType(BackButton));
@@ -246,18 +246,18 @@ void main() {
     server.onReading = (_) => FakeServer.error(422, 'confirm_extreme');
     await open(t, language: 'ar');
     await press(t, 'قراءة جديدة');
-    expect(find.textContaining('${DateTime.now().year}'), findsWidgets);
-    expect(find.textContaining(RegExp('[٠-٩]')), findsNothing);
+    expect(has('${DateTime.now().year}'), findsWidgets);
+    expect(has(RegExp('[٠-٩]')), findsNothing);
     await t.enterText(field('السكر'), '650');
     await press(t, 'حفظ');
-    expect(find.textContaining('\u2066650 mg/dL\u2069'), findsOneWidget);
+    expect(has('\u2066650 mg/dL\u2069'), findsOneWidget);
   });
 
   testWidgets('signing out closes everything', (t) async {
     await open(t);
-    await t.tap(find.byTooltip('Sign out'));
+    await t.tap(find.byTooltip(tr('Sign out')));
     await settle(t);
-    expect(find.text('Sign in'), findsOneWidget);
+    expect(txt('Sign in'), findsOneWidget);
     expect(server.store.values.containsKey('refresh_token'), isFalse);
   });
 }

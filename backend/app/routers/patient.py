@@ -2,18 +2,35 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..config import Settings
 from ..deps import get_repo, get_settings, patient_user
-from ..models import CarePlanOut, CodeIn, InstructionOut, JoinIn, PlanPreviewOut, ReadingIn, ReadingOut
-from ..repo import Code, Repo, User, utcnow
+from ..models import CarePlanOut, CodeIn, InstructionOut, JoinIn, PlanPreviewOut, PriceIn, ReadingIn, ReadingOut
+from ..repo import Code, Link, Repo, StoredReading, User, utcnow
 from ..services import delivery, rules, timeline
-from ..services.validation import EntryError, check_reading
+from ..services.validation import CheckedReading, EntryError, check_reading
 from .common import plan_out
 
 router = APIRouter(prefix="/api/v1", tags=["patient"])
+
+
+def _already_saved(repo: Repo, user: User, entry: ReadingIn, checked: CheckedReading) -> Optional[StoredReading]:
+    """The same entry sent again, for example because the first answer was lost on a weak connection."""
+    def content(e: ReadingIn | ReadingOut) -> tuple:
+        at, x = e.measured_at, e.exercise
+        return ([(m.description, m.portion, m.carbs_g, m.eaten_at or at) for m in e.meals],
+                [(i.kind, i.units, i.taken_at or at) for i in e.insulin],
+                (x.type, x.duration_min, x.intensity, x.started_at or at) if x else None,
+                (e.notes.text, e.notes.is_medical) if e.notes else None)
+
+    for r in repo.readings(user.id, entry.measured_at, entry.measured_at + timedelta(microseconds=1)):
+        if ((r.out.value_mgdl, r.out.range_flag, r.out.context) == (checked.value_mgdl, checked.range_flag, checked.context)
+                and content(r.out) == content(entry)):
+            return r
+    return None
 
 
 @router.post("/entries/readings", response_model=ReadingOut, status_code=status.HTTP_201_CREATED)
@@ -32,7 +49,8 @@ def create_reading(entry: ReadingIn, user: User = Depends(patient_user), repo: R
     thresholds = repo.get_thresholds(user.id) if link else None
     alerts = rules.reading_alerts(checked, thresholds)
 
-    stored = repo.save_reading(user.id, entry, checked, alerts)
+    again = _already_saved(repo, user, entry, checked)
+    stored = again or repo.save_reading(user.id, entry, checked, alerts)
 
     # FR-13: physician instruction rules → pop-up messages, word for word
     instructions: list[InstructionOut] = []
@@ -42,10 +60,12 @@ def create_reading(entry: ReadingIn, user: User = Depends(patient_user), repo: R
             instructions.append(InstructionOut(rule_id=rule.id, message=rule.message,
                                                physician_name=physician.name if physician else "", set_at=rule.set_at))
         # FR-03 / FR-22: critical alerts reach the physician immediately (unless switched off)
-        if stored.is_critical and link.critical_bypass:
+        if stored.is_critical and link.critical_bypass and not again:
             repo.notify(link.physician_id, "critical_alert", {"patient_id": str(user.id), "reading_id": str(stored.out.id),
                                                              "alerts": [a.message for a in alerts]})
     stored.out.instructions = instructions
+    if again:
+        return stored.out
     repo.audit(user.id, "reading.create", "glucose_readings", str(stored.out.id),
                {"source": entry.source.value, "instructions_shown": [str(i.rule_id) for i in instructions]})
     return stored.out
@@ -60,17 +80,21 @@ def my_timeline(day: date = Query(..., description="YYYY-MM-DD"), user: User = D
     return {"day": day.isoformat(), "hours": timeline.day_by_hour(items, day, s.timezone)}
 
 
-def _valid_code(repo: Repo, text: str) -> Code:
+def _valid_code(repo: Repo, text: str, today: date) -> tuple[Code, Link]:
+    """A code works only while its care plan still waits for the patient."""
     code = repo.get_code(text)
-    if code is None or code.used_at is not None or code.expires_at < utcnow():
+    link = repo.get_link(code.link_id) if code else None
+    if (link is None or code.used_at is not None or code.expires_at < utcnow() or link.status != "pending"
+            or (link.care_end and link.care_end < today)):
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "code_invalid", "message": "This code is not valid, already used or expired."})
-    return code
+    return code, link
 
 
 @router.post("/links/preview", response_model=PlanPreviewOut)
-def preview_plan(body: CodeIn, _: User = Depends(patient_user), repo: Repo = Depends(get_repo)) -> PlanPreviewOut:
+def preview_plan(body: CodeIn, _: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+                 s: Settings = Depends(get_settings)) -> PlanPreviewOut:
     """FR-03: the patient sees the physician, care period, schedule and price before accepting. Changes nothing."""
-    link = repo.get_link(_valid_code(repo, body.code).link_id)
+    _code, link = _valid_code(repo, body.code, datetime.now(s.timezone).date())
     physician = repo.get_user(link.physician_id)
     return PlanPreviewOut(physician_name=physician.name if physician else "", care_end=link.care_end, delivery=link.delivery,
                           critical_bypass=link.critical_bypass, price=link.price)
@@ -80,13 +104,12 @@ def preview_plan(body: CodeIn, _: User = Depends(patient_user), repo: Repo = Dep
 def join_physician(body: JoinIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
                    s: Settings = Depends(get_settings)) -> CarePlanOut:
     """FR-03: the patient enters the physician's code and accepts the care plan and price."""
-    code = _valid_code(repo, body.code)
+    today = datetime.now(s.timezone).date()
+    code, link = _valid_code(repo, body.code, today)
     if not body.accept_plan_and_price:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, {"code": "plan_not_accepted", "message": "You must accept the care plan to join."})
-    today = datetime.now(s.timezone).date()
     if repo.active_link_of_patient(user.id, today):
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "already_linked", "message": "You already have an active care plan with a physician."})
-    link = repo.get_link(code.link_id)
     consent_id = repo.add_consent(user.id, "sharing", body.consent_text_version)
     now = utcnow()
     link.patient_id, link.status, link.linked_at = user.id, "active", now
@@ -109,6 +132,21 @@ def my_care_plan(user: User = Depends(patient_user), repo: Repo = Depends(get_re
     nxt = delivery.next_delivery_time(link.delivery, utcnow(), s.timezone)
     return {"care_plan": plan_out(link).model_dump(mode="json"), "physician_name": physician.name if physician else None,
             "next_delivery": nxt.isoformat() if nxt else None}
+
+
+@router.post("/me/care-plan/accept-price", response_model=CarePlanOut)
+def accept_price(seen: PriceIn, user: User = Depends(patient_user), repo: Repo = Depends(get_repo),
+                 s: Settings = Depends(get_settings)) -> CarePlanOut:
+    """FR-04: the patient accepts a changed price. They send the price they saw, so that a newer one is never accepted unseen."""
+    link = repo.active_link_of_patient(user.id, datetime.now(s.timezone).date())
+    if link is None or link.price != seen:
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "price_changed", "message": "The price was changed meanwhile. Check it again."})
+    if link.price_accepted_at is None:
+        link.price_accepted_at = utcnow()
+        repo.update_link(link)
+        repo.audit(user.id, "care_plan.accept_price", "care_links", str(link.id), seen.model_dump(mode="json"))
+        repo.notify(link.physician_id, "price_accepted", {"link_id": str(link.id), "patient_id": str(user.id)})
+    return plan_out(link)
 
 
 @router.get("/me/advice")

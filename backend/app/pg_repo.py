@@ -293,7 +293,7 @@ class PostgresRepo:
             c.execute("update advice set status='superseded' where patient_id=%s and physician_id=%s and status='draft'",
                       (patient_id, physician_id))
             for d in drafts:
-                c.execute("insert into advice (patient_id, physician_id, category, draft, evidence) values (%s,%s,%s,%s,%s)",
+                c.execute("insert into advice (patient_id, physician_id, category, draft, evidence, created_at) values (%s,%s,%s,%s,%s,clock_timestamp())",
                           (patient_id, physician_id, d.category, d.draft, json.dumps([e.model_dump(mode="json") for e in d.evidence])))
 
     def list_advice(self, patient_id: UUID, physician_id: UUID, statuses: tuple[str, ...]) -> list[Advice]:

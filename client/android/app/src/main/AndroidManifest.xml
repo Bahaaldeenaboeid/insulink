@@ -10,7 +10,7 @@
     <!-- allowBackup is off: health data and the session must not be copied to cloud backups -->
     <application
         android:allowBackup="false"
-        android:label="Insulink"
+        android:label="إنسولينك"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -48,7 +48,7 @@ class _AdviceScreenState extends State<AdviceScreen> {
 
   Future<void> _draft() async {
     setState(() => _result = null);
-    final status = await _api.draftAdvice(_id, S.of(context).lang);
+    final status = await _api.draftAdvice(_id, 'ar'); // the patient reads it, and patients use Arabic
     if (!mounted) return;
     setState(() => _result = status == 'ready' ? null : status);
     await _load();

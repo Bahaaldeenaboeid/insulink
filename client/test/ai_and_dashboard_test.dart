@@ -32,8 +32,8 @@ void main() {
 
   Future<void> press(WidgetTester t, String text) async {
     await settle(t);
-    final button = find.descendant(of: find.byType(ActionButton), matching: find.text(text));
-    final target = button.evaluate().isNotEmpty ? button : find.text(text).last;
+    final button = find.descendant(of: find.byType(ActionButton), matching: txt(text));
+    final target = button.evaluate().isNotEmpty ? button : txt(text).last;
     await t.ensureVisible(target);
     await settle(t);
     await t.tap(target);
@@ -61,9 +61,9 @@ void main() {
       expect(find.byIcon(Icons.mic), findsWidgets);
       await press(t, 'Done');
       expect(server.uploads['/api/v1/ai/voice'], allOf(contains('name="audio"'), contains('note.wav'), contains('RIFF')));
-      expect(find.text('What we heard: “sugar 180 after lunch”'), findsOneWidget);
-      expect(find.text('180'), findsOneWidget);
-      expect(find.text('You did not say when, so the time now is used.'), findsOneWidget);
+      expect(txt('What we heard: “sugar 180 after lunch”'), findsOneWidget);
+      expect(txt('180'), findsOneWidget);
+      expect(txt('You did not say when, so the time now is used.'), findsOneWidget);
       expect(server.posted[save], isNull);
       expect(server.recordersClosed, 1);
       await press(t, 'Confirm and save');
@@ -79,12 +79,12 @@ void main() {
       await open(t);
       await press(t, 'Speak');
       await press(t, 'Done');
-      expect(find.text('Enter the insulin units you took.'), findsOneWidget);
+      expect(txt('Enter the insulin units you took.'), findsOneWidget);
       await press(t, 'Confirm and save');
       expect(server.posted[save], isNull);
-      expect(find.text('Complete the missing details or remove them.'), findsOneWidget);
+      expect(txt('Complete the missing details or remove them.'), findsOneWidget);
       await press(t, 'Rapid-acting');
-      await t.enterText(find.widgetWithText(TextFormField, 'Units'), '5');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Units')), '5');
       await press(t, 'OK');
       await press(t, 'Confirm and save');
       expect(server.posted[save]!.single['insulin'].single, allOf(containsPair('units', 5), containsPair('source', 'voice')));
@@ -95,9 +95,9 @@ void main() {
       await open(t);
       await press(t, 'Speak');
       await press(t, 'Done');
-      expect(find.text('Voice is not available now. Please type the reading.'), findsOneWidget);
+      expect(txt('Voice is not available now. Please type the reading.'), findsOneWidget);
       await press(t, 'Type instead');
-      expect(find.widgetWithText(TextFormField, 'sugar 150'), findsOneWidget); // in the notes
+      expect(find.widgetWithText(TextFormField, tr('sugar 150')), findsOneWidget); // in the notes
       await t.enterText(find.byKey(const ValueKey('glucose')), '150');
       await press(t, 'Confirm and save');
       expect(server.posted[save]!.single['source'], 'text');
@@ -108,7 +108,7 @@ void main() {
       server.microphone = false;
       await open(t);
       await press(t, 'Speak');
-      expect(find.textContaining('microphone cannot be used'), findsOneWidget);
+      expect(has('microphone cannot be used'), findsOneWidget);
       server.microphone = true;
       server.onVoice = () => FakeServer.error(422, 'no_speech');
       await press(t, 'Record again');
@@ -119,7 +119,7 @@ void main() {
       }
       await settle(t);
       expect(server.uploads, hasLength(1));
-      expect(find.text('No speech was heard. Please try again.'), findsOneWidget);
+      expect(txt('No speech was heard. Please try again.'), findsOneWidget);
     });
   });
 
@@ -137,10 +137,10 @@ void main() {
       await press(t, 'Take a photo');
       expect(server.usedCamera, isTrue);
       expect(server.uploads['/api/v1/ai/meter-photo'], contains('name="taken_at"'));
-      expect(find.text('142'), findsOneWidget);
+      expect(txt('142'), findsOneWidget);
       await press(t, 'Speak');
       await press(t, 'Done');
-      expect(find.text('You said 180, but the value already in the form was kept.'), findsOneWidget);
+      expect(txt('You said 180, but the value already in the form was kept.'), findsOneWidget);
       await press(t, 'Confirm and save');
       final e = server.posted[save]!.single;
       expect((e['value'], e['source'], e['measured_at'], e['confirmed']), (142, 'photo', '2026-12-20T06:30:00.000Z', true));
@@ -166,7 +166,7 @@ void main() {
       await press(t, 'Meter photo');
       await press(t, 'Choose a photo');
       expect(server.uploads['/api/v1/ai/meter-photo'], isNot(contains('taken_at')));
-      expect(find.textContaining('could not be read'), findsOneWidget);
+      expect(has('could not be read'), findsOneWidget);
       server.onPhoto = () => FakeServer.json(photo(value: null, flag: 'HI'));
       await press(t, 'Take a photo');
       await press(t, 'Confirm and save');
@@ -178,10 +178,10 @@ void main() {
     server.aiConsent = false;
     await open(t);
     await press(t, 'Speak');
-    expect(find.textContaining('outside Palestine'), findsOneWidget);
+    expect(has('outside Palestine'), findsOneWidget);
     await press(t, 'No, I will type');
     expect(server.posted['/api/v1/consents'], isNull);
-    expect(find.text('Done'), findsNothing);
+    expect(txt('Done'), findsNothing);
     await press(t, 'Speak');
     await press(t, 'I agree');
     expect(server.posted['/api/v1/consents']!.single['type'], 'cross_border');
@@ -210,37 +210,36 @@ void main() {
     testWidgets('sign-up asks for specialty and workplace (FR-AUTH-004)', (t) async {
       server.profile = false;
       await open(t);
-      await press(t, 'I am a physician');
-      await t.enterText(find.widgetWithText(TextFormField, 'Full name'), 'Dr. A');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Full name')), 'Dr. A');
       await press(t, 'I agree to the processing of my data');
       await press(t, 'Continue');
       expect(server.posted['/api/v1/me/profile'], isNull);
-      await t.enterText(find.widgetWithText(TextFormField, 'Specialty'), 'Endocrinology');
-      await t.enterText(find.widgetWithText(TextFormField, 'Workplace'), 'Clinic');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Specialty')), 'Endocrinology');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Workplace')), 'Clinic');
       await press(t, 'Continue');
       expect(server.posted['/api/v1/me/profile']!.single,
           allOf(containsPair('role', 'physician'), containsPair('specialty', 'Endocrinology'), containsPair('workplace', 'Clinic')));
-      expect(find.text('Add a patient'), findsOneWidget);
+      expect(txt('Add a patient'), findsOneWidget);
     });
 
     testWidgets('list, new patient and one-time code (FR-02, FR-16)', (t) async {
       server.patients = [patient('Huda'), patient('Omar', attention: null, alerts: 0, status: 'pending')];
       await open(t, size: wide, ratio: 1);
-      expect(find.text('Critical'), findsOneWidget);
-      expect(find.text('Waiting for the code to be used'), findsOneWidget);
+      expect(txt('Critical'), findsOneWidget);
+      expect(txt('Waiting for the code to be used'), findsOneWidget);
       await press(t, 'Add a patient');
-      await t.enterText(find.widgetWithText(TextFormField, 'Patient name'), 'Sami');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Patient name')), 'Sami');
       await press(t, 'Once a week');
       await press(t, 'Save');
       expect(server.posted['/api/v1/physician/patients'], isNull);
-      expect(find.text('Choose a day'), findsOneWidget);
+      expect(txt('Choose a day'), findsOneWidget);
       await press(t, 'Sunday');
       await press(t, 'Save');
       expect(server.posted['/api/v1/physician/patients']!.single, {
-        'patient_name': 'Sami', 'care_end': null, 'critical_bypass': true,
+        'patient_name': 'Sami', 'care_end': null, 'critical_bypass': true, 'price': null,
         'delivery': {'mode': 'weekly', 'time': '20:00', 'weekdays': [6]},
       });
-      expect(find.text('CODE2345'), findsOneWidget);
+      expect(txt('CODE2345'), findsOneWidget);
     });
 
     testWidgets('patient: shares match the readings, unusual, review (FR-15, FR-16)', (t) async {
@@ -256,10 +255,10 @@ void main() {
       await open(t, size: wide, ratio: 1);
       await press(t, 'Huda');
       expect(find.byType(GlucoseChart), findsNWidgets(2));
-      expect(find.text('25%'), findsNWidgets(2));
-      expect(find.text('Within limits (2)'), findsOneWidget);
-      expect(find.text('Unusual for this patient'), findsOneWidget);
-      expect(find.text('Reviewed'), findsOneWidget);
+      expect(txt('25%'), findsNWidgets(2));
+      expect(txt('Within limits (2)'), findsOneWidget);
+      expect(txt('Unusual for this patient'), findsOneWidget);
+      expect(txt('Reviewed'), findsOneWidget);
       await press(t, 'Mark reviewed');
       expect(server.posted.keys, contains('/api/v1/patients/p/readings/r/review'));
     });
@@ -268,7 +267,7 @@ void main() {
       server.patients = [patient('Huda')];
       await open(t, size: wide, ratio: 1);
       await press(t, 'Huda');
-      expect(find.textContaining("Set this patient's limits"), findsOneWidget);
+      expect(has("Set this patient's limits"), findsOneWidget);
       await press(t, 'Limits');
       final f = find.byType(TextFormField);
       for (final (i, v) in ['54', '70', '60', '250'].indexed) {
@@ -280,12 +279,12 @@ void main() {
       await press(t, 'Save');
       expect(server.limits, {'critical_low': 54, 'low': 70, 'high': 180, 'critical_high': 250});
       await press(t, 'Instructions');
-      await t.enterText(find.widgetWithText(TextFormField, 'Glucose'), '250');
-      await t.enterText(find.widgetWithText(TextFormField, 'Your message'), 'Call me!');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Glucose')), '250');
+      await t.enterText(find.widgetWithText(TextFormField, tr('Your message')), 'Call me!');
       await press(t, 'Add');
       expect(server.posted['/api/v1/patients/p/instruction-rules']!.single,
           {'condition': 'above', 'value_mgdl': 250, 'context': null, 'message': 'Call me!'});
-      expect(find.text('Call me!'), findsWidgets);
+      expect(txt('Call me!'), findsWidgets);
     });
 
     Map<String, dynamic> report({String? summary, String status = 'ready'}) => {
@@ -306,17 +305,17 @@ void main() {
       await press(t, 'Huda');
       await press(t, 'Report of abnormal readings');
       expect(server.posted['/api/v1/patients/p/reports']!.single['language'], 'en');
-      expect(find.text('One low reading of 58 mg/dL.'), findsOneWidget);
-      expect(find.textContaining('Written by AI'), findsOneWidget);
-      expect(find.textContaining('Football'), findsOneWidget);
-      expect(find.text('• Exercise before it'), findsOneWidget);
-      expect(find.text('1 abnormal of 9 readings: 1 low, 0 high'), findsOneWidget);
+      expect(txt('One low reading of 58 mg/dL.'), findsOneWidget);
+      expect(has('Written by AI'), findsOneWidget);
+      expect(has('Football'), findsOneWidget);
+      expect(txt('• Exercise before it'), findsOneWidget);
+      expect(txt('1 abnormal of 9 readings: 1 low, 0 high'), findsOneWidget);
       await t.tap(find.byType(BackButton));
       await settle(t);
       server.report = report(status: 'unavailable');
       await press(t, 'Report of abnormal readings');
-      expect(find.textContaining('Summary not available'), findsOneWidget);
-      expect(find.textContaining('Football'), findsOneWidget);
+      expect(has('Summary not available'), findsOneWidget);
+      expect(has('Football'), findsOneWidget);
     });
 
     testWidgets('Arabic dashboard fits a phone too', (t) async {
@@ -327,7 +326,7 @@ void main() {
       await open(t, language: 'ar', size: const Size(720, 5000), ratio: 2);
       await press(t, 'هدى'); // an overflow fails the test
       await press(t, 'تقرير القراءات غير الطبيعية');
-      expect(find.text('ملخص'), findsNWidgets(2));
+      expect(txt('ملخص'), findsNWidgets(2));
     });
   });
 

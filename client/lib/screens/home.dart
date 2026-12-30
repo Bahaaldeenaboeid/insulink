@@ -63,6 +63,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) await _load();
   }
 
+  Future<void> _acceptPrice(CarePlan p) async {
+    try {
+      await AppState.of(context).api.acceptPrice(p);
+    } on ApiError catch (e) {
+      if (mounted) showError(context, e);
+    }
+    if (mounted) await _load(); // also after an error: shows the newest price
+  }
+
   /// Consent can be withdrawn at any time and applies at once (FR-PRV-001).
   Future<void> _aiConsent(bool on) async {
     if (on) {
@@ -87,7 +96,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final data = _data;
     return Scaffold(
       appBar: AppBar(title: Text(s('hello', {'a': app.name})), actions: [
-        const LanguageButton(),
         IconButton(icon: const Icon(Icons.logout), tooltip: s('sign_out'), onPressed: app.signOut),
       ]),
       body: _error != null
@@ -192,8 +200,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
                         Text(s('care_plan'), style: titles),
                         if (data.plan case final p?)
-                          PlanDetails(p)
-                        else ...[
+                          ...[
+                          PlanDetails(p),
+                          if (!p.priceAccepted && p.amount != null)
+                            ActionButton(label: s('price_accept'), onPressed: () => _acceptPrice(p)),
+                        ] else ...[
                           Text(s('no_plan')),
                           OutlinedButton(onPressed: () => _open(const JoinScreen()), child: Text(s('join'))),
                         ],

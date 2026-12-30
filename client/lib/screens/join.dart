@@ -38,10 +38,10 @@ class _JoinScreenState extends State<JoinScreen> {
   }
 
   Future<void> _join() async {
-    final s = S.of(context), messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
+    final s = S.of(context), messenger = ScaffoldMessenger.of(context);
     await AppState.of(context).api.join(_clean, Config.consentVersion);
     messenger.showSnackBar(SnackBar(content: Text(s('joined', {'a': _plan!.physician}))));
-    nav.pop(true);
+    if (mounted) closePage(context, true);
   }
 
   @override

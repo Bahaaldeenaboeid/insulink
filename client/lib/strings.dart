@@ -27,8 +27,10 @@ const texts = <String, List<String>>{
     'أرسلنا رابط تأكيد إلى بريدك الإلكتروني. افتحه ثم سجّل الدخول.',
     'We sent a confirmation link to your email. Open it, then sign in.'
   ],
-  'i_patient': ['أنا مريض', 'I am a patient'],
-  'i_physician': ['أنا طبيب', 'I am a physician'],
+  'side_phone': ['هذا التطبيق للمرضى. إذا كنت طبيبًا فاستخدم موقع إنسولينك.', 'This app is for patients. Physicians use the Insulink website.'],
+  'side_web': ['هذا الموقع للأطباء. إذا كنت مريضًا فاستخدم تطبيق إنسولينك على الهاتف.', 'This website is for physicians. Patients use the Insulink app on their phone.'],
+  'use_phone': ['حسابك حساب مريض. استخدم تطبيق إنسولينك على هاتفك.', 'This is a patient account. Please use the Insulink app on your phone.'],
+  'use_web': ['حسابك حساب طبيب. افتح موقع إنسولينك في المتصفح.', 'This is a physician account. Please open the Insulink website in a browser.'],
   'specialty': ['التخصص', 'Specialty'],
   'workplace': ['مكان العمل', 'Workplace'],
   'consent_text_physician': [
@@ -102,6 +104,7 @@ const texts = <String, List<String>>{
   'per_week': ['{a} أسبوعيًا', '{a} per week'],
   'per_care_period': ['{a} لكامل مدة المتابعة', '{a} for the whole care period'],
   'price_waiting': ['السعر الجديد بانتظار موافقتك', 'The new price is waiting for your approval'],
+  'price_accept': ['أوافق على السعر الجديد', 'Accept the new price'],
   'join_agree': [
     'أوافق على الخطة والسعر، وعلى مشاركة بياناتي الصحية مع هذا الطبيب',
     'I accept the plan and the price, and agree to share my health data with this physician'
@@ -418,6 +421,7 @@ const texts = <String, List<String>>{
   ],
 
   // errors, by the code the server sends
+  'e_price_changed': ['تغيّر السعر في هذه الأثناء. راجعه من جديد.', 'The price was changed meanwhile. Check it again.'],
   'e_values_changed': ['تغيرت القيم في هذه الأثناء. افتح الصفحة من جديد.', 'The values were changed meanwhile. Open this page again.'],
   'e_outside_range': ['القيمة خارج المدى الذي اعتمده الأطباء.', 'The value is outside the range the physicians approved.'],
   'e_already_decided': ['تم البت في هذا أو استُبدل.', 'This was already decided or replaced.'],

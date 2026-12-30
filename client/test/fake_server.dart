@@ -1,12 +1,40 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart' show Locale;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:insulink/alarms.dart';
 import 'package:insulink/api.dart';
 import 'package:insulink/app_state.dart';
 import 'package:insulink/devices.dart';
+import 'package:insulink/strings.dart';
+
+/// Tests are written with the English texts. Where the app is in Arabic, this gives the Arabic one, or [en] if it is not an app text.
+String tr(String en) {
+  if (FakeServer.current.state.locale == const Locale('en')) return en;
+  if (texts.values.where((t) => t[1] == en).firstOrNull case final t?) return t[0];
+  final value = RegExp(r'\{\w\}');
+  final templates = texts.values.where((t) => value.hasMatch(t[1]) && t[1].replaceAll(value, '').trim().length > 1).toList()
+    ..sort((a, b) => b[1].length - a[1].length);
+  for (final t in templates) {
+    final names = [for (final m in value.allMatches(t[1])) m[0]!];
+    final m = RegExp('^${t[1].split(value).map(RegExp.escape).join('(.*)')}\$', dotAll: true).firstMatch(en);
+    if (m != null) return [for (final (i, n) in names.indexed) (n, m[i + 1]!)].fold(t[0], (s, x) => s.replaceAll(x.$1, x.$2));
+  }
+  return en;
+}
+
+/// Part of a text of the app: any whole text that contains [en].
+String trPart(String en) {
+  if (tr(en) case final whole when whole != en || FakeServer.current.state.locale == const Locale('en')) return whole;
+  final t = en.length < 8 ? null : texts.values.where((t) => t[1].contains(en)).firstOrNull;
+  return t == null ? en : (t[0].split(RegExp(r'\{\w\}'))..sort((a, b) => b.length - a.length)).first;
+}
+
+Finder txt(String en) => find.text(tr(en));
+Finder has(Pattern en) => find.textContaining(en is String ? trPart(en) : en);
 
 class MemoryStore implements Store {
   final values = <String, String>{};
@@ -56,6 +84,14 @@ class FakeAlarms implements PhoneAlarms {
 
 /// Answers like the backend and Supabase Auth. Tests change the fields to choose the answers.
 class FakeServer {
+  FakeServer() {
+    current = this;
+  }
+  static late FakeServer current;
+  bool? web; // the website; by default for physicians only
+  int requests = 0;
+  bool priceAccepted = true;
+  Future<void>? wait; // holds back the answers until it completes
   bool profile = true, linked = false, offline = false, confirmEmail = false, refreshWorks = true;
   String role = 'patient';
   int expiresIn = 3600, refreshes = 0;
@@ -79,7 +115,7 @@ class FakeServer {
   FakeAlarms? alarms = FakeAlarms();
   final store = MemoryStore();
   late final api = Api(store: store, apiUrl: 'http://api', authUrl: 'http://auth', anonKey: 'anon', client: MockClient(_answer));
-  late final state = AppState(api, devices: Devices(
+  late final state = AppState(api, web: web ?? role == 'physician', devices: Devices(
       alarms: alarms,
       recorder: () => FakeRecorder(this),
       photo: ({required camera}) async {
@@ -87,7 +123,7 @@ class FakeServer {
         return photo;
       }));
 
-  /// Starts signed in, in English unless the test says otherwise.
+  /// Starts signed in. The language is the physician's choice; patients always get Arabic.
   Future<void> signedIn({String language = 'en'}) async {
     store.values.addAll({'refresh_token': 'old', 'language': language});
     await state.start();
@@ -104,12 +140,14 @@ class FakeServer {
   };
 
   Future<http.Response> _answer(http.Request r) async {
+    requests++;
     if (offline) throw http.ClientException('no connection');
     final path = r.url.path;
     final upload = r.headers['content-type']?.startsWith('multipart') ?? false;
     if (upload) uploads[path] = latin1.decode(r.bodyBytes);
     final body = upload || r.body.isEmpty ? <String, dynamic>{} : jsonDecode(r.body) as Map<String, dynamic>;
     if (r.method != 'GET') posted.putIfAbsent(path, () => []).add(body);
+    if (wait != null) await wait;
     if (path.startsWith('/auth/v1/')) {
       if (r.url.queryParameters['grant_type'] == 'refresh_token') {
         refreshes++;
@@ -202,7 +240,10 @@ class FakeServer {
       case '/me/advice':
         return http.Response.bytes(utf8.encode(jsonEncode(myAdvice)), 200);
       case '/me/care-plan':
-        return json({'care_plan': linked ? {...plan, 'price_accepted': true} : null, 'physician_name': linked ? 'Dr. A' : null});
+        return json({'care_plan': linked ? {...plan, 'price_accepted': priceAccepted} : null, 'physician_name': linked ? 'Dr. A' : null});
+      case '/me/care-plan/accept-price':
+        priceAccepted = true;
+        return json({...plan, 'price_accepted': true});
       case '/links/preview':
         return body['code'] == 'ABCD2345' ? json({...plan, 'physician_name': 'Dr. A'}) : error(409, 'code_invalid');
       case '/links/join':

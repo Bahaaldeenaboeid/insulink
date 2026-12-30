@@ -26,11 +26,11 @@ The full specification is in [`docs/SRS - Insulink v1.8.pdf`](docs/). Requiremen
 | Report of abnormal readings with what was recorded before them, possible reasons by fixed rules, and an AI-worded summary | FR-17, FR-18 | `POST /api/v1/patients/{id}/reports` |
 | Unusual readings for this patient (Isolation Forest, runs on the server) | FR-15 | `GET /api/v1/patients/{id}/unusual` |
 | Alerts open / reviewed; patient list with critical patients first | FR-16, FR-ANA-003 | `GET /api/v1/physician/patients` |
-| **Patient app** (Flutter, Arabic and English): account and consent, join a physician, new reading by typing, **voice** or **meter photo**, instruction pop-up, timeline | FR-01, FR-03, FR-05 – FR-11, FR-13, FR-24 | `client/` |
+| **Patient app** (Flutter, Arabic only): account and consent, join a physician, new reading by typing, **voice** or **meter photo**, instruction pop-up, timeline | FR-01, FR-03, FR-05 – FR-11, FR-13, FR-24 | `client/` |
 | Lifestyle advice: AI drafts (food, exercise, routine), the physician corrects and approves, only then the patient sees it. Never insulin, medicines or amounts | not in the SRS yet | `/api/v1/patients/{id}/advice`, `GET /api/v1/me/advice` |
 | ICR and ISF: set by the physician; suggestions by fixed rules, locked until the physician approves, edits or rejects; the patient sees approved values and their history | FR-19 – FR-21, BR-01, BR-02, BR-04 | `/api/v1/patients/{id}/therapy`, `/api/v1/patients/{id}/suggestions`, `GET /api/v1/me/therapy-settings` |
 | Check alarms: daily times chosen by the patient, kept on the phone, ring without internet and after a restart (Android) | not in the SRS yet | `client/lib/alarms.dart` |
-| **Physician dashboard** (same app, in the browser): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
+| **Physician dashboard** (same app, in the browser; Arabic or English): patients, care plans and codes, charts, limits, instructions, report with print / PDF | FR-02 – FR-04, FR-12, FR-13, FR-15 – FR-18 | `client/lib/screens/doctor/` |
 
 Not built yet: the Palestinian food table contents (FR-07), daily pattern detection (FR-14), a daily check for ICR/ISF suggestions (they are checked when the physician opens the page), push notifications, export and deletion.
 In the app: food search, offline entries, notifications from the server.
@@ -78,7 +78,7 @@ cd client
 flutter run -d edge
 ```
 
-Use `flutter run` with an Android emulator open for the phone version. With real servers, add
+The website is for physicians only. For the patient app, use `flutter run` with an Android emulator open. With real servers, add
 `--dart-define=API_URL=https://… --dart-define=SUPABASE_URL=https://… --dart-define=SUPABASE_ANON_KEY=…`
 (only the public anon key, never the service-role key).
 

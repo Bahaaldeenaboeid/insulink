@@ -57,6 +57,7 @@ class _App extends StatelessWidget {
         Stage.offline => Scaffold(body: Failed(code: 'network', onRetry: app.refresh)),
         Stage.signedOut => const SignInScreen(),
         Stage.needsProfile => const ProfileScreen(),
+        Stage.wrongSide => const WrongSideScreen(),
         Stage.physician => const PatientsScreen(),
         Stage.ready => const HomeScreen(),
       },
@@ -64,6 +65,7 @@ class _App extends StatelessWidget {
   }
 
   static ThemeData _theme(Brightness b) => ThemeData(
+        fontFamilyFallback: const ['NotoNaskhArabic'],
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00796B), brightness: b),
         inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
         filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 52))),

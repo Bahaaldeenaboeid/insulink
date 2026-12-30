@@ -92,6 +92,7 @@ class _PatientsScreenState extends State<PatientsScreen> {
     _load();
     await showDialog(
       context: context,
+      barrierDismissible: false, // the code is shown only here
       builder: (c) => AlertDialog(
         title: Text(S.of(c)('code_title')),
         scrollable: true,

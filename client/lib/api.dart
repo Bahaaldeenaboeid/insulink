@@ -100,9 +100,13 @@ class Api {
 
   /// A refresh token works once, so requests made together share one refresh.
   Future<void> _renew() => _refreshing ??= () async {
+        final used = _refresh;
         try {
-          await _keep(await _auth('token?grant_type=refresh_token', {'refresh_token': _refresh}));
+          final j = await _auth('token?grant_type=refresh_token', {'refresh_token': used});
+          if (_refresh != used) throw ApiError('signed_out', 401); // signed out meanwhile: stay signed out
+          await _keep(j);
         } on ApiError catch (e) {
+          if (_refresh != used) throw ApiError('signed_out', 401);
           if (e.status != 400 && e.status != 401 && e.status != 403) rethrow; // no connection: stay signed in
           await signOut();
           throw ApiError('signed_out', 401);
@@ -133,7 +137,7 @@ class Api {
         }
       }
       request.headers.addAll(headers);
-      return await http.Response.fromStream(await _client.send(request)).timeout(const Duration(seconds: 95));
+      return await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 95));
     } on TimeoutException {
       throw ApiError('network');
     } on http.ClientException {
@@ -220,6 +224,10 @@ class Api {
 
   Future<void> join(String code, String consentVersion) => _call('POST', '/links/join',
       {'code': code, 'accept_plan_and_price': true, 'consent_text_version': consentVersion});
+
+  /// The price the patient saw: the server refuses if there is a newer one.
+  Future<void> acceptPrice(CarePlan p) =>
+      _call('POST', '/me/care-plan/accept-price', {'amount': p.amount, 'currency': p.currency, 'period': p.period});
 
   Future<Reading> saveReading(Map<String, dynamic> entry) async =>
       Reading.fromJson(await _call('POST', '/entries/readings', entry));

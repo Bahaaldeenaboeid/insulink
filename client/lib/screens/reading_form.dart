@@ -147,9 +147,10 @@ class _ReadingFormScreenState extends State<ReadingFormScreen> {
   }
 
   Future<void> _pickTime() async {
-    final now = DateTime.now();
-    final d = await showDatePicker(
-        context: context, initialDate: _at, firstDate: now.subtract(const Duration(days: 29)), lastDate: now);
+    final now = DateTime.now(), first = now.subtract(const Duration(days: 29));
+    // an old photo may give a time outside the allowed days
+    final start = _at.isBefore(first) ? first : (_at.isAfter(now) ? now : _at);
+    final d = await showDatePicker(context: context, initialDate: start, firstDate: first, lastDate: now);
     if (d == null || !mounted) return;
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
     if (t == null || !mounted) return;
@@ -429,14 +430,15 @@ class _AddDialog extends StatefulWidget {
   final DateTime? oldAt;
   final bool edit;
   final List<Widget> fields;
-  final Object Function(DateTime at) result;
+  final Object Function(DateTime? at) result; // null = the time of the reading, also if that changes later
   @override
   State<_AddDialog> createState() => _AddDialogState();
 }
 
 class _AddDialogState extends State<_AddDialog> {
   final _form = GlobalKey<FormState>();
-  late DateTime _at = widget.oldAt ?? widget.at;
+  late DateTime? _chosen = widget.oldAt;
+  DateTime get _at => _chosen ?? widget.at;
 
   Future<void> _pick() async {
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
@@ -444,7 +446,7 @@ class _AddDialogState extends State<_AddDialog> {
     final r = widget.at;
     var at = DateTime(r.year, r.month, r.day, t.hour, t.minute);
     if (at.isAfter(r)) at = DateTime(r.year, r.month, r.day - 1, t.hour, t.minute); // it was before the reading
-    setState(() => _at = at);
+    setState(() => _chosen = at);
   }
 
   @override
@@ -469,7 +471,7 @@ class _AddDialogState extends State<_AddDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: Text(s('cancel'))),
         FilledButton(
           onPressed: () {
-            if (_form.currentState!.validate()) Navigator.pop(context, widget.result(_at));
+            if (_form.currentState!.validate()) Navigator.pop(context, widget.result(_chosen));
           },
           child: Text(s(widget.edit ? 'ok' : 'add')),
         ),

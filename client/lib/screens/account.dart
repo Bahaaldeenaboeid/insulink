@@ -88,7 +88,8 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController(), _specialty = TextEditingController(), _workplace = TextEditingController();
-  bool _agree = false, _physician = false;
+  bool _agree = false;
+  bool get _physician => AppState.of(context).web;
 
   @override
   void dispose() {
@@ -114,14 +115,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: Form(
         key: _form,
         child: PageBody(children: [
-          SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(value: false, icon: const Icon(Icons.person), label: Text(s('i_patient'))),
-              ButtonSegment(value: true, icon: const Icon(Icons.medical_services_outlined), label: Text(s('i_physician'))),
-            ],
-            selected: {_physician},
-            onSelectionChanged: (v) => setState(() => _physician = v.first),
-          ),
+          Text(s(_physician ? 'side_web' : 'side_phone')),
           TextFormField(
             controller: _name,
             maxLength: 120,
@@ -147,6 +141,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ActionButton(label: s('continue'), onPressed: _agree ? _submit : null),
           TextButton(onPressed: AppState.of(context).api.signOut, child: Text(s('sign_out'))),
         ]),
+      ),
+    );
+  }
+}
+
+/// A patient on the website, or a physician in the phone app.
+class WrongSideScreen extends StatelessWidget {
+  const WrongSideScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context), app = AppState.of(context);
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, spacing: 24, children: [
+            Icon(app.web ? Icons.phone_android : Icons.computer, size: 64, color: Theme.of(context).colorScheme.primary),
+            Text(s(app.web ? 'use_phone' : 'use_web'), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+            FilledButton(onPressed: app.signOut, child: Text(s('sign_out'))),
+          ]),
+        ),
       ),
     );
   }

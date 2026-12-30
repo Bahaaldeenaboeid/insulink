@@ -100,7 +100,7 @@ def change_care_plan(link_id: UUID, patch: CarePlanPatch, user: User = Depends(p
         link.delivery = patch.delivery
     if patch.critical_bypass is not None:
         link.critical_bypass = patch.critical_bypass
-    if patch.price is not None and patch.price != link.price:
+    if "price" in changes and patch.price != link.price:  # null removes the price
         link.price, link.price_accepted_at = patch.price, None
     repo.update_link(link)
     repo.audit(user.id, "care_plan.update", "care_links", str(link.id), changes)
@@ -150,8 +150,9 @@ def create_rule(patient_id: UUID, body: RuleIn, user: User = Depends(physician_u
 def change_rule(patient_id: UUID, rule_id: UUID, body: RulePatch, user: User = Depends(physician_user),
                 repo: Repo = Depends(get_repo), s: Settings = Depends(get_settings)) -> Rule:
     supervised_link(repo, user, patient_id, _today(s))
-    old = repo.get_rule(rule_id)
-    if old is None or old.patient_id != patient_id:
+    # only the current version: an older or deleted one must not come back
+    old = next((r for r in repo.list_rules(patient_id, active_only=False) if r.id == rule_id), None)
+    if old is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, {"code": "not_found", "message": "Rule not found."})
     merged = RuleIn(**{**old.model_dump(include=set(RuleIn.model_fields)), **body.model_dump(exclude_unset=True)})
     new = repo.save_rule(patient_id, user.id, merged, replaces=old)

@@ -52,38 +52,38 @@ void main() {
 
   testWidgets('add a time: saved, on the phone, and shown on the home screen', (t) async {
     await open(t);
-    await tap(t, find.text('Check alarms'));
-    expect(find.text('No alarms set'), findsOneWidget);
-    await tap(t, find.text('Add a time'));
-    await tap(t, find.text('OK')); // the time now
+    await tap(t, txt('Check alarms'));
+    expect(txt('No alarms set'), findsOneWidget);
+    await tap(t, txt('Add a time'));
+    await tap(t, txt('OK')); // the time now
     expect(server.alarms!.ringing, hasLength(1));
-    expect(server.alarms!.title, 'Time for your check');
+    expect(server.alarms!.title, 'حان وقت الفحص');
     expect(CheckAlarm.decode(server.store.values['alarms']).single.minute, server.alarms!.ringing.single);
-    await t.pageBack();
+    await t.tap(find.byType(BackButton));
     await settle(t);
-    expect(find.text('No alarms set'), findsNothing);
+    expect(txt('No alarms set'), findsNothing);
   });
 
   testWidgets('switch off, remove, and set again when the app starts', (t) async {
     await open(t, stored: two);
     expect(server.alarms!.ringing, [480]);
-    await tap(t, find.text('Check alarms'));
+    await tap(t, txt('Check alarms'));
     await tap(t, find.byType(Switch).last);
     expect(server.alarms!.ringing, [480, 1230]);
-    await tap(t, find.byTooltip('Remove 08:00'));
+    await tap(t, find.byTooltip('إزالة 08:00'));
     expect(server.alarms!.ringing, [1230]);
-    await tap(t, find.byTooltip('Remove 20:30'));
+    await tap(t, find.byTooltip('إزالة 20:30'));
     expect(server.store.values.containsKey('alarms'), isFalse);
   });
 
   testWidgets('says clearly when alarms will not ring, and asks', (t) async {
     server.alarms!.status = AlarmStatus.blocked;
     await open(t, stored: two);
-    expect(find.textContaining('Alarms will not ring'), findsOneWidget);
-    await tap(t, find.text('Check alarms'));
-    await tap(t, find.text('Allow'));
+    expect(has('Alarms will not ring'), findsOneWidget);
+    await tap(t, txt('Check alarms'));
+    await tap(t, txt('Allow'));
     expect(server.alarms!.asked, 1);
-    expect(find.textContaining('Alarms will not ring'), findsNothing);
+    expect(has('Alarms will not ring'), findsNothing);
   });
 
   testWidgets('signing out removes the alarms; an expired session keeps them', (t) async {
@@ -98,14 +98,14 @@ void main() {
   testWidgets('Arabic', (t) async {
     await open(t, stored: two, language: 'ar');
     expect(server.alarms!.title, 'حان وقت الفحص');
-    await tap(t, find.text('منبّهات الفحص'));
+    await tap(t, txt('منبّهات الفحص'));
     expect(t.takeException(), isNull);
-    expect(find.text('إضافة وقت'), findsOneWidget);
+    expect(txt('إضافة وقت'), findsOneWidget);
   });
 
   testWidgets('not offered where the phone has no alarms', (t) async {
     server.alarms = null;
     await open(t);
-    expect(find.text('Check alarms'), findsNothing);
+    expect(txt('Check alarms'), findsNothing);
   });
 }

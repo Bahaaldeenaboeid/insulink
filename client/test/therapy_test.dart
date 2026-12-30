@@ -47,7 +47,7 @@ void main() {
   }
 
   Future<void> press(WidgetTester t, String text) async {
-    final f = find.text(text).last;
+    final f = txt(text).last;
     await t.ensureVisible(f);
     await settle(t);
     await t.tap(f);
@@ -65,19 +65,19 @@ void main() {
   testWidgets('first values are typed by the physician and confirmed', (t) async {
     server.checkStatus = 'rules_not_set';
     await openTherapy(t);
-    expect(find.textContaining('Suggestions are off'), findsOneWidget);
+    expect(has('Suggestions are off'), findsOneWidget);
     expect(t.widgetList<TextFormField>(find.byType(TextFormField)).every((f) => f.controller!.text.isEmpty), isTrue); // no value offered
     await press(t, 'Save');
     expect(server.posted[put], isNull);
     await t.enterText(find.byType(TextFormField).first, '10');
     await press(t, 'Save');
-    expect(find.textContaining('ICR: – → 10'), findsOneWidget);
+    expect(has('ICR: – → 10'), findsOneWidget);
     await press(t, 'Cancel');
     expect(server.posted[put], isNull);
     await press(t, 'Save');
     await press(t, 'Yes, change it');
     expect(server.posted[put]!.single, {'icr': 10.0, 'isf': null, 'version': 0});
-    expect(find.textContaining('ICR 10'), findsOneWidget);
+    expect(has('ICR 10'), findsOneWidget);
   });
 
   testWidgets('a suggestion is edited, confirmed and approved', (t) async {
@@ -85,22 +85,22 @@ void main() {
       ..therapy = [version(1, 10, 50)]
       ..suggestions = [suggestion()];
     await open(t);
-    expect(find.text('1 ICR/ISF suggestions pending'), findsOneWidget);
+    expect(txt('1 ICR/ISF suggestions pending'), findsOneWidget);
     await press(t, 'Huda');
     await press(t, 'ICR and ISF');
-    expect(find.textContaining('ICR: 10 → 9'), findsOneWidget);
-    expect(find.text('A lower value means more insulin'), findsOneWidget);
-    expect(find.textContaining('Dr. Partner'), findsOneWidget);
+    expect(has('ICR: 10 → 9'), findsOneWidget);
+    expect(txt('A lower value means more insulin'), findsOneWidget);
+    expect(has('Dr. Partner'), findsOneWidget);
     await press(t, 'Every case checked (2)');
-    expect(find.textContaining('240 mg/dL'), findsOneWidget);
+    expect(has('240 mg/dL'), findsOneWidget);
     await t.enterText(find.byType(TextFormField).first, '9.5');
     await press(t, 'Approve and send');
     expect(server.posted[decision], isNull); // not before the confirmation
-    expect(find.textContaining('ICR: 10 → 9.5'), findsOneWidget);
+    expect(has('ICR: 10 → 9.5'), findsOneWidget);
     await press(t, 'Yes, change it');
     expect(server.posted[decision]!.single, {'action': 'approve', 'value': 9.5});
-    expect(find.text('Pending your approval'), findsNothing);
-    expect(find.textContaining('ICR 9.5 · ISF 50'), findsOneWidget);
+    expect(txt('Pending your approval'), findsNothing);
+    expect(has('ICR 9.5 · ISF 50'), findsOneWidget);
   });
 
   testWidgets('reject with a note', (t) async {
@@ -108,7 +108,7 @@ void main() {
       ..therapy = [version(1, 10, 50)]
       ..suggestions = [suggestion()];
     await openTherapy(t);
-    await t.enterText(find.widgetWithText(TextField, 'Note if you reject (optional, not shown to the patient)'), 'cold');
+    await t.enterText(find.widgetWithText(TextField, tr('Note if you reject (optional, not shown to the patient)')), 'cold');
     await press(t, 'Reject');
     expect(server.posted[decision]!.single, {'action': 'reject', 'note': 'cold'});
     expect(server.therapy, hasLength(1));
@@ -121,10 +121,10 @@ void main() {
         ..therapy = [version(2, 9.5, 50), version(1, 10, 50)]
         ..suggestions = [suggestion()];
       await open(t, size: const Size(720, 1280), ratio: 2, language: language);
-      expect(find.textContaining('ICR 9.5 · ISF 50'), findsOneWidget);
-      expect(find.textContaining('→'), findsNothing);
+      expect(has('ICR 9.5 · ISF 50'), findsOneWidget);
+      expect(has('→'), findsNothing);
       await press(t, language == 'ar' ? 'القيم السابقة' : 'Earlier values');
-      expect(find.textContaining('ICR 10 · ISF 50'), findsOneWidget);
+      expect(has('ICR 10 · ISF 50'), findsOneWidget);
       expect(server.posted.keys.where((k) => k.contains('suggest')), isEmpty);
       expect(t.takeException(), isNull);
     });

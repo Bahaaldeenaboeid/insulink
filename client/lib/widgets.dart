@@ -59,6 +59,11 @@ class Failed extends StatelessWidget {
       );
 }
 
+/// Closes the page of [context] after a request, but nothing else if the user already left it.
+void closePage(BuildContext context, [Object? result]) {
+  if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop(result);
+}
+
 /// A button that cannot be pressed twice while its action runs. If it fails, the reason appears above it.
 class ActionButton extends StatefulWidget {
   const ActionButton({super.key, required this.label, required this.onPressed, this.outlined = false});
@@ -109,14 +114,17 @@ class _ActionButtonState extends State<ActionButton> {
   }
 }
 
+/// Arabic or English, for physicians. Not shown to patients.
 class LanguageButton extends StatelessWidget {
   const LanguageButton({super.key});
   @override
-  Widget build(BuildContext context) => TextButton.icon(
-        onPressed: AppState.of(context).toggleLanguage,
-        icon: const Icon(Icons.language),
-        label: Text(S.of(context)('language')),
-      );
+  Widget build(BuildContext context) => !AppState.of(context).canSwitchLanguage
+      ? const SizedBox.shrink()
+      : TextButton.icon(
+          onPressed: AppState.of(context).toggleLanguage,
+          icon: const Icon(Icons.language),
+          label: Text(S.of(context)('language')),
+        );
 }
 
 /// A scrolling page with a comfortable width on tablets and in the browser.

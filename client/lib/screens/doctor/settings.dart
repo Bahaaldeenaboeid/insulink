@@ -44,12 +44,11 @@ class _LimitsScreenState extends State<LimitsScreen> {
     final ordered = v['critical_low']! < v['low']! && v['low']! < v['high']! && v['high']! < v['critical_high']!;
     setState(() => _wrongOrder = !ordered);
     if (!ordered) return;
-    final nav = Navigator.of(context);
     await AppState.of(context).api.saveLimits(widget.patientId, {
       for (final k in ['critical_low', 'low', 'high', 'critical_high']) k: v[k],
       'post_meal_high': ?v['post_meal'],
     });
-    nav.pop();
+    if (mounted) closePage(context);
   }
 
   @override
