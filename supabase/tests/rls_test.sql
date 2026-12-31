@@ -22,6 +22,14 @@ insert into glucose_readings (patient_id, value_mgdl, context, source, measured_
   ('00000000-0000-0000-0000-0000000000d1', 180, 'post_meal', 'voice', now());
 insert into suggestions (patient_id, parameter, current_value, proposed_value) values
   ('00000000-0000-0000-0000-0000000000c1', 'icr', 10, 9);
+insert into advice (patient_id, physician_id, category, draft, message, status, decided_at) values
+  ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1', 'food', 'draft words', null, 'draft', null),
+  ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1', 'food', 'draft words', 'approved words', 'approved', now());
+
+insert into physician_listings (physician_id, specialty, governorate, workplace) values
+  ('00000000-0000-0000-0000-0000000000a1', 'endocrinology', 'bethlehem', 'Clinic A');
+insert into care_requests (patient_id, physician_id) values
+  ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1');
 
 create or replace function pg_temp.expect(label text, ok boolean) returns void language plpgsql as $$
 begin
@@ -36,12 +44,24 @@ select pg_temp.expect('physician A sees patient X readings', (select count(*) fr
 select pg_temp.expect('physician A sees 0 readings of patient Y', (select count(*) from glucose_readings where patient_id = '00000000-0000-0000-0000-0000000000d1') = 0);
 select pg_temp.expect('physician A sees only own patient', (select count(*) from patients) = 1);
 select pg_temp.expect('physician A sees suggestion of X', (select count(*) from suggestions) = 1);
+select pg_temp.expect('physician A sees advice of X', (select count(*) from advice) = 2);
 select pg_temp.expect('audit log not readable', (select count(*) from audit_log) = 0);
+
+-- a physician cannot approve themselves
+update physician_listings set approved_at = now();
+do $$ begin
+  insert into physician_listings (physician_id, specialty, governorate, workplace, approved_at)
+    values ('00000000-0000-0000-0000-0000000000a1', 'other', 'gaza', 'x', now());
+  raise exception 'FAILED: physician could approve themselves';
+exception when insufficient_privilege then raise notice 'ok: physician cannot approve themselves';
+end $$;
+select pg_temp.expect('requests are read only through the backend', (select count(*) from care_requests) = 0);
 
 -- ---- as patient X
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', false);
 select pg_temp.expect('patient X sees only own readings', (select count(*) from glucose_readings) = 1);
 select pg_temp.expect('patient X never sees suggestions (NFR-08)', (select count(*) from suggestions) = 0);
+select pg_temp.expect('patient X never reads advice rows directly: they hold the draft', (select count(*) from advice) = 0);
 select pg_temp.expect('patient X sees own physician', (select count(*) from physicians) = 1);
 
 -- patient X cannot write therapy settings or rules
@@ -54,6 +74,7 @@ end $$;
 
 -- ---- physician B cannot set limits for patient X
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false);
+select pg_temp.expect('physician B sees no advice of patient X', (select count(*) from advice) = 0);
 do $$ begin
   insert into alert_thresholds (patient_id, critical_low, low, high, critical_high, version, set_by)
     values ('00000000-0000-0000-0000-0000000000c1', 54, 70, 180, 250, 1, '00000000-0000-0000-0000-0000000000b1');
@@ -76,6 +97,7 @@ end $$;
 
 -- ---- data checks
 reset role;
+select pg_temp.expect('listing still not approved', (select approved_at is null from physician_listings));
 do $$ begin
   insert into glucose_readings (patient_id, value_mgdl, context, source, measured_at)
     values ('00000000-0000-0000-0000-0000000000c1', 650, 'other', 'text', now());

@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .deps import get_settings
-from .routers import account, ai, patient, physician
+from .routers import account, ai, directory, foods, notifications, patient, physician
 
 app = FastAPI(title="Insulink API", version="0.1.0",
               description="Cross-platform T1D monitoring and clinical decision-support system (SRS v1.8)")
@@ -42,3 +42,6 @@ app.include_router(account.router)
 app.include_router(patient.router)
 app.include_router(ai.router)
 app.include_router(physician.router)
+app.include_router(notifications.router)
+app.include_router(foods.router)
+app.include_router(directory.router)

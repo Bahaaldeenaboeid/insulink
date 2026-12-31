@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time as TimeOfDay
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -26,6 +26,13 @@ class Context(str, Enum):
     bedtime = "bedtime"
     night = "night"
     other = "other"
+
+
+class MealName(str, Enum):
+    """The meal of a check before or after eating."""
+    breakfast = "breakfast"
+    lunch = "lunch"
+    dinner = "dinner"
 
 
 class Source(str, Enum):
@@ -110,6 +117,7 @@ class ReadingIn(BaseModel):
     meter_flag: Optional[MeterFlag] = None
     unit: Unit = Unit.mgdl
     context: Optional[Context] = None
+    meal_name: Optional[MealName] = None  # used only before or after a meal
     measured_at: datetime
     source: Source = Source.text
     confirmed_extreme: bool = False
@@ -148,6 +156,7 @@ class ReadingDraft(BaseModel):
     meter_flag: Optional[MeterFlag] = None
     range_flag: RangeFlag = RangeFlag.none
     context: Optional[Context] = None
+    meal_name: Optional[MealName] = None  # only if the patient said it
     measured_at: datetime
     time_found: bool  # False = nothing was said about the time, so the current time is proposed
 
@@ -204,6 +213,7 @@ class AlertOut(BaseModel):
     type: str
     severity: Severity
     message: str
+    reviewed: bool = False  # the physician has looked at it (FR-ANA-003)
 
 
 class InstructionOut(BaseModel):
@@ -220,11 +230,17 @@ class ReadingOut(BaseModel):
     range_flag: RangeFlag
     original_unit: Unit
     context: Context
+    meal_name: Optional[MealName] = None
     source: Source
     measured_at: datetime
     created_at: datetime
     alerts: list[AlertOut] = Field(default_factory=list)
     instructions: list[InstructionOut] = Field(default_factory=list)
+    # what the patient recorded together with the reading (FR-07, FR-08)
+    meals: list[MealIn] = Field(default_factory=list)
+    exercise: Optional[ExerciseIn] = None
+    insulin: list[InsulinIn] = Field(default_factory=list)
+    notes: Optional[NoteIn] = None
 
 
 # ---------------------------------------------------------------------------
@@ -331,15 +347,27 @@ class CarePlanOut(BaseModel):
     code_expires_at: Optional[datetime] = None
 
 
-class JoinIn(BaseModel):
+class CodeIn(BaseModel):
     code: str = Field(min_length=8, max_length=8)
-    accept_plan_and_price: bool
-    consent_text_version: str = Field(min_length=1, max_length=20)
 
     @field_validator("code")
     @classmethod
     def upper(cls, v: str) -> str:
         return v.strip().upper()
+
+
+class JoinIn(CodeIn):
+    accept_plan_and_price: bool
+    consent_text_version: str = Field(min_length=1, max_length=20)
+
+
+class PlanPreviewOut(BaseModel):
+    """What the patient sees before accepting a care plan (FR-03)."""
+    physician_name: str
+    care_end: Optional[date]
+    delivery: DeliveryIn
+    critical_bypass: bool
+    price: Optional[PriceIn]
 
 
 class ProfileIn(BaseModel):
@@ -349,3 +377,292 @@ class ProfileIn(BaseModel):
     language: str = Field(default="ar", pattern="^(ar|en)$")
     accept_processing: bool
     consent_text_version: str = Field(min_length=1, max_length=20)
+    specialty: Optional[str] = Field(default=None, min_length=1, max_length=120)  # physicians only (FR-AUTH-004)
+    workplace: Optional[str] = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def physician_details(self) -> "ProfileIn":
+        if self.role == Role.physician and not (self.specialty and self.workplace):
+            raise ValueError("physicians must give their specialty and workplace")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Search for a physician, and requests (routers/directory.py)
+# ---------------------------------------------------------------------------
+class Specialty(str, Enum):
+    endocrinology = "endocrinology"
+    internal = "internal"
+    pediatric = "pediatric"
+    family = "family"
+    other = "other"
+
+
+class Governorate(str, Enum):
+    jenin = "jenin"
+    tubas = "tubas"
+    tulkarm = "tulkarm"
+    nablus = "nablus"
+    qalqilya = "qalqilya"
+    salfit = "salfit"
+    ramallah = "ramallah"
+    jericho = "jericho"
+    jerusalem = "jerusalem"
+    bethlehem = "bethlehem"
+    hebron = "hebron"
+    north_gaza = "north_gaza"
+    gaza = "gaza"
+    deir_al_balah = "deir_al_balah"
+    khan_yunis = "khan_yunis"
+    rafah = "rafah"
+
+
+class ListingIn(BaseModel):
+    """What patients see about a physician."""
+    specialty: Specialty
+    governorate: Governorate
+    workplace: str = Field(min_length=1, max_length=200)
+    about: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    listed: bool = True
+
+
+class Listing(ListingIn):
+    physician_id: UUID
+    name: str
+    approved: bool = False
+
+
+class CareRequestIn(BaseModel):
+    physician_id: UUID
+    message: Optional[str] = Field(default=None, min_length=1, max_length=300)
+
+
+class CareRequestOut(BaseModel):
+    status: str  # waiting | accepted | declined | expired
+    physician_name: str
+    created_at: datetime
+    code: Optional[str] = None  # accepted: opens the offered care plan
+
+
+class WaitingRequest(BaseModel):
+    id: UUID
+    patient_name: str
+    message: Optional[str]
+    created_at: datetime
+
+
+class ConsentIn(BaseModel):
+    """Consent to the AI services abroad (SRS 8.3). The other consents are given at sign-up and when joining."""
+    type: str = Field(pattern="^cross_border$")
+    text_version: str = Field(min_length=1, max_length=20)
+
+
+# ---------------------------------------------------------------------------
+# Physician dashboard: patient list (FR-16) and report of abnormal readings (FR-17, FR-18)
+# ---------------------------------------------------------------------------
+class PatientRow(CarePlanOut):
+    attention: Optional[str] = None  # critical | needs_review | stable | limits_not_set; empty = not active
+    open_alerts: int = 0
+    pending_suggestions: int = 0  # ICR / ISF, waiting for the physician's decision
+    last_entry_at: Optional[datetime] = None
+
+
+class ReportIn(BaseModel):
+    from_: date = Field(alias="from")
+    to: date
+    language: str = Field(default="ar", pattern="^(ar|en)$")
+
+    @model_validator(mode="after")
+    def period(self) -> "ReportIn":
+        if not 0 <= (self.to - self.from_).days < 90:
+            raise ValueError("choose a period of 1 to 90 days")
+        return self
+
+
+class ReportEvent(BaseModel):
+    """Something the patient recorded before an abnormal reading."""
+    kind: str  # meal | insulin | exercise | note
+    at: datetime
+    source: Source
+    text: str  # dish, insulin kind, type of exercise or the note
+    portion: Optional[str] = None
+    amount: Optional[float] = None  # grams of carbohydrates, units or minutes
+    is_medical: bool = False
+
+
+class ReportRow(BaseModel):
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    context: Context
+    meal_name: Optional[MealName] = None
+    source: Source
+    direction: str  # low | high
+    severity: Severity
+    reviewed: bool = False
+    events: list[ReportEvent] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)  # possible reasons: exercise | meal_without_rapid | illness_or_stress
+
+
+class ReportStats(BaseModel):
+    readings: int
+    abnormal: int
+    low: int
+    high: int
+
+
+class ReportOut(BaseModel):
+    from_: date = Field(serialization_alias="from")
+    to: date
+    stats: ReportStats
+    rows: list[ReportRow]
+    summary: Optional[str] = None
+    summary_status: str  # ready | unavailable | no_consent | nothing_to_report
+
+
+# ---------------- lifestyle advice: drafted by AI, sent only after the physician approves it
+class AdviceIn(BaseModel):
+    language: str = Field(default="ar", pattern="^(ar|en)$")
+
+
+class AdviceEvidence(BaseModel):
+    """An abnormal reading behind the advice, as it was when the draft was written."""
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    direction: str  # low | high
+
+
+class AdviceDraft(BaseModel):
+    category: Literal["food", "exercise", "routine"]
+    draft: str
+    evidence: list[AdviceEvidence]
+
+
+class Advice(AdviceDraft):
+    id: UUID
+    patient_id: UUID
+    physician_id: UUID
+    message: Optional[str] = None  # the words the physician approved
+    status: str = "draft"  # draft | approved | rejected | withdrawn | superseded
+    created_at: datetime
+    decided_at: Optional[datetime] = None
+
+
+class AdviceDecision(BaseModel):
+    decision: Literal["approve", "reject", "withdraw"]
+    message: Optional[str] = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def approved_words(self) -> "AdviceDecision":
+        self.message = (self.message or "").strip() or None
+        if self.decision == "approve" and not self.message:
+            raise ValueError("send the exact words to approve")
+        return self
+
+
+# ---------------- ICR / ISF: set or approved by the physician only (FR-19 – FR-21)
+class TherapyIn(BaseModel):
+    """Both values as they should be from now on. `version` = the version on the screen, so that no newer change is lost."""
+    icr: Optional[float] = Field(default=None, ge=0.1, le=999)
+    isf: Optional[float] = Field(default=None, ge=0.1, le=999)
+    version: int = Field(ge=0)
+
+    @field_validator("icr", "isf")
+    @classmethod
+    def one_decimal(cls, v: Optional[float]) -> Optional[float]:
+        return v if v is None else round(v, 1)
+
+    @model_validator(mode="after")
+    def something(self) -> "TherapyIn":
+        if self.icr is None and self.isf is None:
+            raise ValueError("give an ICR, an ISF or both")
+        return self
+
+
+class Therapy(BaseModel):
+    version: int
+    icr: Optional[float]
+    isf: Optional[float]
+    physician_name: str
+    approved_at: datetime
+
+
+class Case(BaseModel):
+    """One meal or one correction dose, and the reading after it."""
+    reading_id: UUID
+    measured_at: datetime
+    value_mgdl: Optional[float]
+    range_flag: RangeFlag
+    result: Literal["high", "low", "ok"]  # high = the insulin did too little, low = too much
+    carbs_g: Optional[float] = None
+    units: float
+    before_mgdl: Optional[float] = None
+
+
+class Evidence(BaseModel):
+    """Every case that was checked, also those that do not support the suggestion."""
+    days: int
+    high: int
+    low: int
+    lows_in_period: int
+    cases: list[Case]
+    rules_by: str
+    rules_on: date
+
+
+class SuggestionDraft(BaseModel):
+    parameter: Literal["icr", "isf"]
+    current_value: float
+    proposed_value: float
+    evidence: Evidence
+
+
+class Suggestion(SuggestionDraft):
+    id: UUID
+    patient_id: UUID
+    approved_value: Optional[float] = None
+    status: str = "pending_approval"  # approved | rejected | superseded | cancelled | expired
+    note: Optional[str] = None
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
+class SuggestionDecision(BaseModel):
+    action: Literal["approve", "reject"]
+    value: Optional[float] = Field(default=None, ge=0.1, le=999)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def exact_value(self) -> "SuggestionDecision":
+        """The physician approves a number they saw, not whatever is stored."""
+        if self.action == "approve" and self.value is None:
+            raise ValueError("send the value to approve")
+        self.value = round(self.value, 1) if self.value is not None else None
+        self.note = (self.note or "").strip() or None
+        return self
+
+
+class FoodOut(BaseModel):
+    """One standard portion from the Palestinian food table (FR-07)."""
+    id: UUID
+    name_ar: str
+    name_en: str
+    portion: str
+    carbs_g: float
+
+
+class NotificationOut(BaseModel):
+    """FR-22: what happened and when. No glucose or therapy values."""
+    id: UUID
+    type: str
+    created_at: datetime
+    read: bool
+    patient_id: Optional[UUID] = None  # for the physician
+    patient_name: Optional[str] = None
+
+
+class NotificationIds(BaseModel):
+    ids: list[UUID] = Field(max_length=100)

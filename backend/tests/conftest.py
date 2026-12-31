@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import jwt
 import pytest
@@ -29,8 +30,9 @@ def _fresh_pg():
     import psycopg
     with psycopg.connect(PG_URL, autocommit=True) as c:
         c.execute("drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;")
-        for f in ("supabase/tests/auth_stub.sql", "supabase/migrations/0001_init.sql"):
-            c.execute(open(os.path.join(ROOT, f)).read())
+        migrations = sorted(Path(ROOT, "supabase/migrations").glob("*.sql"))
+        for f in (Path(ROOT, "supabase/tests/auth_stub.sql"), *migrations):
+            c.execute(f.read_text(encoding="utf-8"))
     from app.pg_repo import PostgresRepo
     return PostgresRepo(PG_URL)
 
@@ -65,6 +67,8 @@ def people(repo):
     b = repo.add_user(Role.physician, "Dr. B")
     x = repo.add_user(Role.patient, "Patient X")
     y = repo.add_user(Role.patient, "Patient Y")
+    for patient in (x, y):  # most tests are not about the consent for AI services abroad
+        repo.add_consent(patient.id, "cross_border", "1.0")
     h = {k: {"Authorization": f"Bearer {token_for(u.id)}"} for k, u in {"A": a, "B": b, "X": x, "Y": y}.items()}
     return {"A": a, "B": b, "X": x, "Y": y, "h": h}
 

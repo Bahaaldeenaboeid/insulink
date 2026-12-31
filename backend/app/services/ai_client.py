@@ -28,12 +28,17 @@ class AIServices(Protocol):
         """Return JSON text that should follow `schema`. The caller must still check it."""
         ...
 
+    async def summarize(self, prompt: str, text: str, schema: dict) -> str:
+        """Like extract_json, with the model that writes report summaries (FR-18)."""
+        ...
+
 
 class GroqGeminiServices:
     def __init__(self, groq_key: str, gemini_key: str, stt_model: str, extract_model: str,
-                 transport: Optional[httpx.AsyncBaseTransport] = None) -> None:
+                 transport: Optional[httpx.AsyncBaseTransport] = None, summary_model: str = "") -> None:
         self.groq_key, self.gemini_key = groq_key, gemini_key
         self.stt_model, self.extract_model = stt_model, extract_model
+        self.summary_model = summary_model or extract_model
         self._transport = transport  # tests pass a fake transport here
 
     async def _post(self, service: str, url: str, **kw) -> dict:
@@ -58,13 +63,19 @@ class GroqGeminiServices:
                                 data={"model": self.stt_model, "response_format": "json", "temperature": "0"})
         return str(body.get("text") or "").strip()
 
+    async def summarize(self, prompt: str, text: str, schema: dict) -> str:
+        return await self._gemini(self.summary_model, prompt, text, schema)
+
     async def extract_json(self, prompt: str, text: str, schema: dict, jpeg: Optional[bytes] = None) -> str:
+        return await self._gemini(self.extract_model, prompt, text, schema, jpeg)
+
+    async def _gemini(self, model: str, prompt: str, text: str, schema: dict, jpeg: Optional[bytes] = None) -> str:
         if not self.gemini_key:
             raise AIUnavailable("GEMINI_API_KEY is not set")
         parts: list[dict] = [{"text": text}]
         if jpeg is not None:
             parts.insert(0, {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpeg).decode()}})
-        body = await self._post("Gemini", GEMINI_URL.format(model=self.extract_model),
+        body = await self._post("Gemini", GEMINI_URL.format(model=model),
                                 headers={"x-goog-api-key": self.gemini_key},
                                 json={"systemInstruction": {"parts": [{"text": prompt}]},
                                       "contents": [{"role": "user", "parts": parts}],
